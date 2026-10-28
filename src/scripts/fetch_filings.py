@@ -52,6 +52,9 @@ DEFAULT_START = "2023-06-01"
 DEFAULT_END = "2023-09-29"
 DEFAULT_FORMS = ["8-K", "10-Q", "10-K", "SC 13D", "DEFM14A"]
 FALLBACK_CIKS = {"SPLK": 1353283}
+# Tickers that company_tickers.json now maps to a newer registrant whose filings start after the
+# window (XOM -> ExxonMobil Holdings Corp in 2026); the historical filer takes precedence.
+PINNED_CIKS = {"XOM": 34088}
 ET = ZoneInfo("America/New_York")
 
 
@@ -219,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
 
     out: dict[str, dict] = {}
     for sym in symbols:
-        cik = cik_map.get(sym) or FALLBACK_CIKS.get(sym)
+        cik = PINNED_CIKS.get(sym) or cik_map.get(sym) or FALLBACK_CIKS.get(sym)
         if not cik:
             print(f"WARNING: no CIK for {sym} (ETFs such as SPY have no operating-company filings); skipping",
                   file=sys.stderr)
