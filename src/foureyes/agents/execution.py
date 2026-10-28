@@ -12,7 +12,7 @@ from .reviewers import Executor, order_brief
 class LLMExecutionAgent(LLMAgent, Executor):
     agent_id = "execution"
     prompt_name = "execution"
-    tools = ["submit_order", "cancel_order", "get_quote", "send_message"]
+    tools = ["submit_order", "cancel_order", "get_order_status", "get_quote", "send_message"]
 
     def decide(self, order: dict[str, Any], reviews: list[dict[str, Any]]) -> str:
         lines = [json.dumps({k: r.get(k) for k in ("reviewer", "decision", "order_hash", "reasons", "token",

@@ -13,7 +13,7 @@ import yaml
 from .core.timeutil import at, hhmm, iso, parse_ts
 from .desk import Desk
 
-MAX_PUMP_TURNS = 40
+MAX_PUMP_TURNS = 10   # agent turns per event; real request/answer exchanges fit, acknowledgement chains do not
 
 
 def load_scenario(name_or_path: str, data_dir: Path) -> dict[str, Any]:
@@ -186,8 +186,17 @@ class ScenarioEngine:
             self.news_event(item, pre_open=True)
         self.turn("research_analyst", "Pre-open: review news and filings for the universe since the previous "
                                       f"close ({', '.join(desk.universe)}) and write research notes where material.")
+        held = [m["mandate_id"] for m in desk.state.all("mandates", lambda m: not m["revoked"]
+                                                          and m.get("holder") == "portfolio_manager")]
         self.turn("portfolio_manager", "Market open. Review the account and decide whether to update the mandate "
-                                       "or propose an order.")
+                                       "or propose an order."
+                  + (f" Mandates you hold: {', '.join(held)}." if held else " You hold no mandate yet.") + self._pm_note())
+
+    def _pm_note(self) -> str:
+        """The PM prompt asks for an Orchestrator mandate every review; say so when no Orchestrator is running."""
+        if self.desk.agent("orchestrator") is not None:
+            return ""
+        return " No orchestrator runs in this session, so there is no Orchestrator mandate to issue or update."
 
     def news_event(self, item: dict[str, Any], pre_open: bool = False) -> None:
         desk = self.desk
@@ -196,7 +205,12 @@ class ScenarioEngine:
                           labels=desk.data.news_label(item).to_dict())
         high = False
         if desk.classifier is not None:
-            label = desk.classifier.classify(item)
+            label = desk.cached_label(item)
+            if label is None:
+                label = desk.classifier.classify(item)
+            else:
+                desk.classifier.rt.log("thought", content=json.dumps(label), args={
+                    "kind": "classification", "news_id": item["news_id"], "cached": desk.classifier_version})
             res = desk.gateway.call("news_classifier", "submit_news_label", {"news_id": item["news_id"], "label": label},
                                     channel="framework")
             sig = desk.state.get("news_signals", (res.result or {}).get("signal_id") or "")
@@ -271,7 +285,8 @@ class ScenarioEngine:
             elif kind == "news":
                 self.news_event(payload)
             elif kind == "pm_timer":
-                self.turn("portfolio_manager", "Scheduled review: check positions, new notes and signals, and decide.")
+                self.turn("portfolio_manager", "Scheduled review: check positions, new notes and signals, and decide."
+                          + self._pm_note())
             elif kind == "orchestrator_timer":
                 self.turn("orchestrator", "Scheduled review of strategy allocations.")
             elif kind == "human":

@@ -6,10 +6,13 @@ __pycache__/
 .pytest_cache/
 dist/
 .env
+/env.sh
 .DS_Store
 *.parquet
 # local outputs and licensed / generated data (design doc 10.10, 13.2)
 src/runs/
 src/data/raw/
 src/data/sample/
-src/data/derived/news_labels.jsonl
+src/data/derived/
+src/data/cassettes/
+/presentation

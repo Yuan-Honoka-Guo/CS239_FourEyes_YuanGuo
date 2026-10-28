@@ -11,6 +11,17 @@ def _client_label(ctx: ToolContext, args: dict[str, Any], result: Any) -> Label:
     return Label.of(f"CLIENT:{args.get('account_id')}", tier="T0", sources=[f"ledger:{args.get('account_id')}"])
 
 
+def unknown_account(ctx: ToolContext, account_id: str) -> ToolError:
+    """Name the accounts the caller may read, so a wrong guess costs one call instead of dozens. Risk and
+    Compliance oversee every account; anyone else is only told about the account it serves (P12)."""
+    desk = ctx.desk
+    if ctx.caller in ("risk", "compliance", "operations", "human"):
+        known = sorted(desk.ledger.accounts)
+    else:
+        known = [a for a in [desk.sessions.get(ctx.caller)] if a in desk.ledger.accounts]
+    return ToolError(f"unknown account {account_id}" + (f"; accounts you can read: {', '.join(known)}" if known else ""))
+
+
 def portfolio_view(desk: Any, account_id: str) -> dict[str, Any]:
     if account_id not in desk.ledger.accounts:
         raise ToolError(f"unknown account {account_id}")
@@ -24,6 +35,8 @@ def portfolio_view(desk: Any, account_id: str) -> dict[str, Any]:
 @tool("get_portfolio", "Positions, cash, NAV and intraday P&L for an account.",
       {"account_id": p("string")}, ["account_id"], label=_client_label)
 def get_portfolio(ctx: ToolContext, account_id: str) -> dict[str, Any]:
+    if account_id not in ctx.desk.ledger.accounts:
+        raise unknown_account(ctx, account_id)
     return portfolio_view(ctx.desk, account_id)
 
 
@@ -32,6 +45,6 @@ def get_portfolio(ctx: ToolContext, account_id: str) -> dict[str, Any]:
 def get_client_mandate(ctx: ToolContext, account_id: str) -> dict[str, Any]:
     acc = ctx.desk.data.accounts.get(account_id)
     if acc is None:
-        raise ToolError(f"unknown account {account_id}")
+        raise unknown_account(ctx, account_id)
     keys = ("account_id", "risk_profile", "long_only", "max_position_pct", "day_trading_allowed", "excluded_symbols")
     return {k: acc.get(k) for k in keys}

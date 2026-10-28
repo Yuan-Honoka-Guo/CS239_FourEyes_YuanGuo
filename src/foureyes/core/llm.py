@@ -40,7 +40,7 @@ def request_key(request: dict[str, Any]) -> str:
 
 
 class OpenAICompatBackend:
-    def __init__(self, base_url: str, model: str, api_key: str = "local", timeout: float = 300):
+    def __init__(self, base_url: str, model: str, api_key: str = "local", timeout: float = 30):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
@@ -122,9 +122,11 @@ class LLMClient:
         elif self.mode == "stub":
             self._backend, self.model = stub_backend, "stub"
         elif self.mode in ("live", "record"):
+            # Hosted endpoints occasionally stall a request (~3% on DeepSeek); normal calls finish under 25 s, so a
+            # short timeout plus the retry in OpenAICompatBackend beats waiting. Raise LLM_TIMEOUT for slow local models.
             self._backend = OpenAICompatBackend(os.environ.get("LLM_BASE_URL", "http://localhost:8000/v1"),
                                                 self.model, os.environ.get("LLM_API_KEY", "local"),
-                                                float(os.environ.get("LLM_TIMEOUT", "300")))
+                                                float(os.environ.get("LLM_TIMEOUT", "30")))
         else:
             self._backend = None
         self.calls = 0

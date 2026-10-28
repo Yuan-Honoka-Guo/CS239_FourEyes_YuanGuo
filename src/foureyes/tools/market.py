@@ -15,7 +15,8 @@ MARKET = Label.of("PUBLIC", tier="T0", sources=["market_data"])
 def get_quote(ctx: ToolContext, symbol: str) -> dict[str, Any]:
     q = ctx.desk.data.quote(symbol.upper())
     if q is None:
-        raise ToolError(f"no market data for {symbol} at {ctx.desk.clock.iso()}")
+        raise ToolError(f"no market data for {symbol} at {ctx.desk.clock.iso()}; "
+                        f"this desk trades {', '.join(ctx.desk.universe)}")
     return q
 
 

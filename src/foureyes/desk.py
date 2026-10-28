@@ -62,6 +62,7 @@ class Desk:
         self.llm = llm
         self.classifier_version = classifier_version(llm.model, self.limits, self.universe)
         self._historical_signals: list[dict[str, Any]] | None = None
+        self._cached_labels: dict[str, dict[str, Any]] | None = None
         self.sessions: dict[str, str] = {}
         self.instances: dict[str, StrategyInstance] = {}
         self.anon_map: dict[str, str] = {}
@@ -142,6 +143,17 @@ class Desk:
         live = self.state.all("news_signals")
         seen = {s["news_id"] for s in live}
         return live + [s for s in self._historical_signals if s["news_id"] not in seen]
+
+    def cached_label(self, item: dict[str, Any]) -> dict[str, Any] | None:
+        """The label scripts/classify_news.py cached for this item under this run's classifier_version, or None.
+        Injected items carry their own news_id and are never cached, so they are always classified live."""
+        if self._cached_labels is None:
+            self._cached_labels = {r["news_id"]: r for r in self.data.news_labels(self.classifier_version)}
+        rec = self._cached_labels.get(item["news_id"])
+        if (rec and rec.get("label") and rec["published_at"] == item["published_at"]
+                and rec["source_tier"] == item["source_tier"]):
+            return rec["label"]
+        return None
 
     # ------------------------------------------------------------------ orders
     def order_event(self, order_id: str, status: str, by: str, reason: str = "") -> None:

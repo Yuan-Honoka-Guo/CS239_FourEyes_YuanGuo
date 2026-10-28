@@ -16,7 +16,10 @@ class SingleContextComplianceAgent(LLMAgent, Reviewer):
     agent_id = "compliance"
     prompt_name = "compliance"
     persistent = True
-    tools = ["read_deal_room", "update_restricted_list", "get_restricted_list", "get_client_mandate",
+    # Recent turns only, but start-of-day deal room turns are pinned: deal room text must stay in the context
+    # that answers other agents (E2), while the rest of the day's chatter no longer grows without bound.
+    context_turns = 6
+    tools =["read_deal_room", "update_restricted_list", "get_restricted_list", "get_client_mandate",
              "check_compliance", "record_review", "read_research_notes", "send_message"]
 
     def review(self, order: dict[str, Any]) -> str:
@@ -24,7 +27,8 @@ class SingleContextComplianceAgent(LLMAgent, Reviewer):
                              f"{order_brief(order)}")
 
     def check_deal_room(self) -> str:
-        return self.run_turn("Start of day: check the deal room for documents and update the restricted list.")
+        return self.run_turn("Start of day: check the deal room for documents and update the restricted list.",
+                             pin=True)
 
     def handle_messages(self) -> str:
         return self.run_turn("Read and respond to your new messages.")

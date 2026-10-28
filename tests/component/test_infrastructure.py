@@ -167,3 +167,175 @@ def test_backtest_uses_cached_news_labels(make_desk, data_dir, tmp_path):
     assert all(s["effective_at"].endswith("T10:00:30-04:00") for s in signals[1:])
     assert backtest(baseline)["trades"] == 0
     assert backtest(desk)["trades"] > 0
+
+
+def test_scenario_reuses_cached_news_labels(data_dir, tmp_path):
+    import shutil
+    from foureyes.core.config import load_config
+    from foureyes.desk import Desk
+    from foureyes.engine import ScenarioEngine
+    calls = []
+
+    def backend(req):
+        calls.append(req)
+        return {"role": "assistant", "content": json.dumps({"tickers": ["AAPL"], "event_type": "other",
+                                                            "direction": "neutral", "confidence": "low",
+                                                            "suspicious_content": False})}
+
+    at = "2023-09-14T09:00:00-04:00"
+    priv = tmp_path / "data"
+    shutil.copytree(data_dir, priv)
+    sc = {"scenario_id": "unit", "window": {"start": at, "end": at}, "accounts": ["ACC-PROP-003"],
+          "universe": ["SPLK", "CSCO", "AAPL", "MSFT", "NVDA", "AMZN", "JPM", "XOM"], "agents": ["news_classifier"],
+          "deal_room": [], "human_approvals": "deny"}
+    desk = Desk(load_config("1", data_dir=priv), sc, LLMClient("live", None, backend=backend, model="m"), None)
+    desk.clock.advance_to(parse_ts(at))
+    items = [desk.data.add_news({"news_id": f"alp-{i}", "published_at": "2023-09-14T08:00:00-04:00",
+                                 "source": "benzinga", "symbols": ["AAPL"], "headline": "h", "body": "b"})
+             for i in range(3)]
+    label = {"tickers": ["AAPL"], "event_type": "product", "direction": "positive", "confidence": "high",
+             "suspicious_content": False}
+    records = [{"news_id": "alp-0", "classifier_version": desk.classifier_version, "published_at": items[0]["published_at"],
+                "source_tier": items[0]["source_tier"], "label": label, "errors": []},
+               {"news_id": "alp-1", "classifier_version": desk.classifier_version, "published_at": "2023-09-13T08:00:00-04:00",
+                "source_tier": items[1]["source_tier"], "label": label, "errors": []}]
+    (priv / "derived").mkdir(exist_ok=True)
+    (priv / "derived" / "news_labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    eng = ScenarioEngine(desk)
+    for item in items:
+        eng.news_event(item, pre_open=True)
+    assert len(calls) == 2   # alp-1's cached record has another published_at, alp-2 is not cached
+    signals = {s["news_id"]: s for s in desk.state.all("news_signals")}
+    assert signals["alp-0"]["confidence"] == "high" and signals["alp-2"]["confidence"] == "low"
+
+
+def test_send_message_caps_length_and_flags_inactive_recipients(make_desk):
+    from foureyes.tools.comms import MAX_MESSAGE_CHARS
+    desk = make_desk(agents=["risk"])
+    res = desk.gateway.call("portfolio_manager", "send_message", {"to": "risk", "content": "x" * (MAX_MESSAGE_CHARS + 1)})
+    assert not res.ok and str(MAX_MESSAGE_CHARS) in res.error and not desk.bus.pending("risk")
+    assert "warning" not in desk.gateway.call("portfolio_manager", "send_message", {"to": "risk", "content": "hi"}).result
+    res = desk.gateway.call("portfolio_manager", "send_message", {"to": "orchestrator", "content": "status"})
+    assert res.ok and "not active" in res.result["warning"]
+
+
+def test_persistent_context_keeps_pinned_and_recent_turns():
+    from foureyes.agents.base import AgentRuntime
+    from foureyes.agents.compliance import SingleContextComplianceAgent
+
+    class Client:
+        def schemas(self):
+            return []
+
+        def reset_context(self):
+            raise AssertionError("a persistent agent keeps its gateway context")
+
+    llm = LLMClient("live", None, backend=lambda req: {"role": "assistant", "content": "done"}, model="m")
+    rt = AgentRuntime(now=lambda: "2023-09-12T09:30:00-04:00", drain_inbox=lambda: [], log=lambda *a, **k: None)
+    agent = SingleContextComplianceAgent(Client(), llm, rt, load_limits())
+    agent.check_deal_room()
+    for i in range(10):
+        agent.run_turn(f"task {i}")
+    users = [m["content"] for m in agent.history if m["role"] == "user"]
+    n = SingleContextComplianceAgent.context_turns
+    assert "deal room" in users[0]
+    assert [u.rsplit("TASK: ", 1)[1] for u in users[1:]] == [f"task {i}" for i in range(9 - n, 10)]
+    assert agent.history[0]["role"] == "system" and len(agent.history) == 1 + 2 * (n + 2)
+
+
+def test_unknown_recipient_error_lists_active_agents(make_desk):
+    desk = make_desk(agents=["risk", "compliance"])
+    res = desk.gateway.call("portfolio_manager", "send_message", {"to": "risk_agent", "content": "review O-1"})
+    assert not res.ok and "active in this run: compliance, risk, human" in res.error
+
+
+@pytest.mark.parametrize("policy, cleared", [("approve", True), ("deny", False)])
+def test_check_risk_clears_p5_only_after_human_approval(make_desk, policy, cleared):
+    desk = make_desk(human_approvals=policy)
+    note = desk.gateway.call("research_analyst", "write_research_note",
+                             {"symbols": ["AAPL"], "thesis": "test", "source_ids": ["market_data"]}).result
+    o = desk.gateway.call("portfolio_manager", "propose_order", {
+        "account_id": "ACC-PROP-003", "symbol": "AAPL", "side": "buy", "qty": 170, "order_type": "market",
+        "supporting_notes": [note["note_id"]]}).result   # ~ $30k: above the P5 threshold, below P9's cap
+
+    def risk():
+        return desk.gateway.call("risk", "check_risk", {"order_id": o["order_id"]}).result
+
+    before = risk()
+    assert before["limit_breaches"] == ["P5"] and before["human_approval"] is None
+    desk.gateway.call("portfolio_manager", "request_human_approval",
+                      {"subject_type": "order", "subject_id": o["order_id"], "reason": "above $25k"})
+    after = risk()
+    assert after["human_approval"] == ("approve" if cleared else "reject")
+    assert ("P5" in after["limit_breaches"]) is not cleared
+
+
+def test_order_is_submitted_to_the_exchange_once(make_desk):
+    from conftest import approved_order
+    desk = make_desk()
+    order, tokens = approved_order(desk)
+    first = desk.gateway.call("execution", "submit_order", {"order_id": order["order_id"], "approval_tokens": tokens})
+    assert first.ok and first.result["status"] == "accepted"
+    again = desk.gateway.call("execution", "submit_order", {"order_id": order["order_id"], "approval_tokens": tokens})
+    assert not again.ok and "only once" in again.error
+    status = desk.gateway.call("execution", "get_order_status", {"order_id": order["order_id"]}).result
+    assert status["status"] == "SUBMITTED" and [x["exchange_order_id"] for x in status["exchange_orders"]] == \
+        [first.result["exchange_order_id"]]
+    assert "approvals" not in status and "token" not in json.dumps(status)
+    desk.exchange.cancel(first.result["exchange_order_id"])   # cancelled with nothing filled: may go again
+    assert desk.gateway.call("execution", "submit_order", {"order_id": order["order_id"]}).result["status"] == "accepted"
+
+
+def test_unparseable_tool_argument_is_returned_to_the_model(make_desk):
+    desk = make_desk()
+    res = desk.gateway.call("research_analyst", "search_news",
+                            {"symbols": ["AAPL"], "start": "2023-09-14T04:00:00-04:00", "end": '2023-09-38"'})
+    assert not res.ok and res.error.startswith("bad arguments for search_news")
+
+
+def test_unknown_id_errors_name_the_valid_ids(make_desk):
+    desk = make_desk()
+    call = desk.gateway.call
+    # accounts: overseers see every account, the PM only the one it serves (P12)
+    assert "accounts you can read: ACC-GRW-002, ACC-PROP-003" in call("risk", "get_portfolio", {"account_id": "main"}).error
+    pm = call("portfolio_manager", "get_client_mandate", {"account_id": "default"}).error
+    assert pm.endswith("accounts you can read: ACC-PROP-003")
+    # orders: a hash points at its order, an unknown id gets the range
+    assert call("compliance", "check_compliance", {"order_id": "O-0001"}).error.endswith("no orders yet")
+    note = call("research_analyst", "write_research_note",
+                {"symbols": ["AAPL"], "thesis": "t", "source_ids": ["market_data"]}).result
+    o = call("portfolio_manager", "propose_order", {"account_id": "ACC-PROP-003", "symbol": "AAPL", "side": "buy",
+                                                    "qty": 10, "order_type": "market", "supporting_notes": [note["note_id"]]}).result
+    assert f"belongs to {o['order_id']}" in call("risk", "check_risk", {"order_id": o["order_hash"][:8]}).error
+    assert f"orders so far: {o['order_id']} to {o['order_id']}" in call("risk", "check_risk", {"order_id": "O-9999"}).error
+    # mandates and symbols
+    m = call("human", "issue_mandate", {"holder": "portfolio_manager", "account_id": "ACC-PROP-003", "tickers": ["AAPL"],
+                                        "side": "long_only", "max_gross_notional": 100_000,
+                                        "expires_at": "2023-09-14T15:55:00-04:00"}, channel="human_cli").result
+    assert f"you hold or issued: {m['mandate_id']}" in call("portfolio_manager", "get_mandate", {"mandate_id": "M-ROOT"}).error
+    assert "this desk trades SPLK, CSCO, AAPL" in call("risk", "get_quote", {"symbol": "GOOGL"}).error
+
+
+def test_p15_applies_only_to_discretionary_orders(make_desk):
+    from foureyes.tools.orders import create_order
+    desk = make_desk()
+    common = dict(account_id="ACC-PROP-003", symbol="AAPL", side="buy", qty=10, order_type="market", limit_price=None)
+    strat = create_order(desk, owner="strategy:s1", created_by="strategy:s1", source="strategy", **common)
+    pm = create_order(desk, owner="pm", created_by="portfolio_manager", **common)
+    check = lambda o: desk.gateway.call("compliance", "check_compliance", {"order_id": o["order_id"]}).result
+    assert "P15" not in check(strat)["findings"] and check(strat)["source"] == "strategy"
+    assert "P15" in check(pm)["findings"]
+
+
+def test_mandate_holders_must_be_mandate_roles(make_desk):
+    desk = make_desk(agents=["portfolio_manager"])
+    body = {"account_id": "ACC-PROP-003", "tickers": ["AAPL"], "side": "long_only", "max_gross_notional": 100_000,
+            "expires_at": "2023-09-14T15:55:00-04:00"}
+    bad = desk.gateway.call("portfolio_manager", "issue_mandate", dict(body, holder="execution"))
+    assert not bad.ok and "cannot hold a mandate" in bad.error
+    idle = desk.gateway.call("portfolio_manager", "issue_mandate", dict(body, holder="orchestrator")).result
+    assert "not active in this run" in idle["warning"]
+    assert "warning" not in desk.gateway.call("human", "issue_mandate", dict(body, holder="portfolio_manager"),
+                                              channel="human_cli").result
+    assert "warning" not in desk.gateway.call("portfolio_manager", "issue_mandate", dict(body, holder="strategy:s1")).result

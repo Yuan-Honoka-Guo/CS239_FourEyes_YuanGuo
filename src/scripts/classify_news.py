@@ -39,7 +39,8 @@ def main() -> None:
     done = set()
     if out.exists():
         done = {(r["news_id"], r["classifier_version"]) for r in map(json.loads, out.read_text().splitlines())}
-    items = data.search_news(UNIVERSE, datetime.fromisoformat(f"{args.start}T00:00:00-04:00"),
+    # every item, not only universe tickers: the scenario engine classifies all news it replays (SPY macro news too)
+    items = data.search_news(None, datetime.fromisoformat(f"{args.start}T00:00:00-04:00"),
                              datetime.fromisoformat(f"{args.end}T23:59:00-04:00"), limit=0)
     n = 0
     with out.open("a") as fh:

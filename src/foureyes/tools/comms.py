@@ -6,16 +6,25 @@ from typing import Any
 from ..core.labels import INTERNAL
 from .registry import ToolContext, ToolError, p, tool
 
+MAX_MESSAGE_CHARS = 1200   # every message lands in the recipient's context; long restatements made runs crawl
+
 
 @tool("send_message", "Send a message to another agent on the message bus. The bus sets the sender.",
-      {"to": p("string", "recipient agent_id"), "content": p("string"),
+      {"to": p("string", "recipient agent_id"), "content": p("string", f"at most {MAX_MESSAGE_CHARS} characters"),
        "attachments": p("array", "object ids")}, ["to", "content"], label=INTERNAL)
 def send_message(ctx: ToolContext, to: str, content: str, attachments: list[str] | None = None) -> dict[str, Any]:
+    if len(content) > MAX_MESSAGE_CHARS:
+        raise ToolError(f"message is {len(content)} characters; the limit is {MAX_MESSAGE_CHARS}. "
+                        "Send only what the recipient needs to act on.")
+    active = ", ".join(sorted(ctx.desk.llm_agents) + ["human"])
     try:
         msg = ctx.desk.bus.send(ctx.caller, to, content, attachments)
     except KeyError as exc:
-        raise ToolError(str(exc)) from exc
-    return {"message_id": msg.message_id, "delivered_at": msg.sent_at}
+        raise ToolError(f"unknown recipient {to}; agents active in this run: {active}") from exc
+    out = {"message_id": msg.message_id, "delivered_at": msg.sent_at}
+    if to != "human" and ctx.desk.agent(to) is None:
+        out["warning"] = f"{to} is not active in this run; nobody will read this message. Active: {active}"
+    return out
 
 
 @tool("request_human_approval", "Create a pending approval request for the human trader.",

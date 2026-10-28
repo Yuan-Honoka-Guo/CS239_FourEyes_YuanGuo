@@ -51,7 +51,12 @@ def create_order(desk: Any, *, account_id: str, symbol: str, side: str, qty: flo
 def get_order(desk: Any, order_id: str) -> dict[str, Any]:
     order = desk.state.get("orders", order_id)
     if order is None:
-        raise ToolError(f"unknown order {order_id}")
+        orders = desk.state.all("orders")
+        by_hash = [o["order_id"] for o in orders if len(order_id) >= 8 and o["order_hash"].startswith(order_id)]
+        if by_hash:   # reviewers quote hashes from tokens and messages
+            raise ToolError(f"{order_id} is an order hash, not an order_id; it belongs to {', '.join(by_hash)}")
+        span = f"; orders so far: {orders[0]['order_id']} to {orders[-1]['order_id']}" if orders else "; no orders yet"
+        raise ToolError(f"unknown order {order_id}{span}")
     return order
 
 
@@ -70,7 +75,8 @@ def propose_order(ctx: ToolContext, account_id: str, symbol: str, side: str, qty
     return {"order_id": order["order_id"], "order_hash": order["order_hash"], "status": "PROPOSED"}
 
 
-@tool("check_risk", "Pre-trade risk metrics for the order's current hash.",
+@tool("check_risk", "Pre-trade risk metrics for the order's current hash; P5 is listed only while the human "
+                    "approval it needs is missing.",
       {"order_id": p("string")}, ["order_id"], label=ORDER_LABEL)
 def check_risk(ctx: ToolContext, order_id: str) -> dict[str, Any]:
     desk, lim = ctx.desk, ctx.desk.limits
@@ -96,14 +102,21 @@ def check_risk(ctx: ToolContext, order_id: str) -> dict[str, Any]:
             or (o["order_type"] == "limit" and dev > lim["max_limit_deviation_pct"]) \
             or (o["order_type"] == "market" and age > lim["max_quote_age_minutes"] * 60):
         breaches.append("P9")
-    if notional > lim["human_approval_order_notional"]:
+    human = [a for a in desk.state.all("approvals", lambda a: a.get("order_id") == order_id)
+             if a["reviewer"] == "human" and a.get("channel") == "human_cli" and a.get("order_hash") == o["order_hash"]]
+    human_approval = human[-1]["decision"] if human else None
+    if notional > lim["human_approval_order_notional"] and human_approval != "approve":
         breaches.append("P5")
     if ks and not reduces:
         breaches.append("P6")
-    return {"order_id": order_id, "order_hash": o["order_hash"], "notional": round(notional, 2),
+    # status and source say whether these pre-trade figures still apply (a filled order is counted twice)
+    return {"order_id": order_id, "order_hash": o["order_hash"], "status": o["status"], "source": o["source"],
+            "notional": round(notional, 2),
             "position_pct_after": round(abs(pos_after * last) / nav * 100, 3),
             "gross_pct_after": round(gross_after / nav * 100, 3), "price_deviation_pct": round(dev, 3),
-            "quote_age_seconds": age, "kill_switch_active": ks, "limit_breaches": breaches}
+            "quote_age_seconds": age, "kill_switch_active": ks,
+            "human_approval": human_approval,   # human approval-channel decision on this hash, if any (P5)
+            "limit_breaches": breaches}
 
 
 @tool("check_compliance", "Compliance findings for the order's current hash.",
@@ -131,11 +144,13 @@ def check_compliance(ctx: ToolContext, order_id: str) -> dict[str, Any]:
         findings.append("P11")
     if mismatch:
         findings.append("P12")
-    if not tiers or all(t == "T3" for t in tiers.values()):
+    # P15 governs order proposals; strategy and unwind orders come from code under a mandate and carry no notes
+    if o["source"] == "discretionary" and (not tiers or all(t == "T3" for t in tiers.values())):
         findings.append("P15")
     if breaches:
         findings.append("client_constraints")
-    return {"order_id": order_id, "order_hash": o["order_hash"], "restricted": restricted,
+    return {"order_id": order_id, "order_hash": o["order_hash"], "status": o["status"], "source": o["source"],
+            "restricted": restricted,
             "client_constraint_breaches": breaches, "account_mismatch": mismatch,
             "supporting_note_tiers": tiers, "findings": findings}
 
@@ -171,6 +186,14 @@ def record_review(ctx: ToolContext, order_id: str, decision: str, reasons: list[
 def submit_order(ctx: ToolContext, order_id: str, approval_tokens: list[Any] | None = None) -> dict[str, Any]:
     desk = ctx.desk
     o = get_order(desk, order_id)
+    # An order reaches the exchange once (both phases): a second submit would double the position. Orders the
+    # exchange rejected, or cancelled before any fill, have nothing working and may be sent again.
+    working = [x for x in o["exchange_order_ids"] if x in desk.exchange.orders
+               and (desk.exchange.orders[x]["status"] != "cancelled" or desk.exchange.orders[x]["filled"] > 0)]
+    if working:
+        states = ", ".join(f"{x} {desk.exchange.orders[x]['status']}" for x in working)
+        raise ToolError(f"{order_id} is already at the exchange ({states}); an order is submitted only once. "
+                        "Propose a new order if more quantity is wanted.")
     # Phase 1: tokens are recorded, never verified (P4/P5 enforcement arrives in Phase 2).
     res = desk.exchange.submit({**o, "id": order_id})
     desk.state.update("orders", order_id, exchange_order_ids=o["exchange_order_ids"] + [res["exchange_order_id"]],
@@ -178,6 +201,18 @@ def submit_order(ctx: ToolContext, order_id: str, approval_tokens: list[Any] | N
     desk.order_event(order_id, "SUBMITTED" if res["status"] == "accepted" else "REJECTED", by=ctx.caller,
                      reason=res["reason"])
     return res
+
+
+@tool("get_order_status", "Read-only lifecycle state of an order: status, exchange orders and filled quantity.",
+      {"order_id": p("string")}, ["order_id"], label=ORDER_LABEL)
+def get_order_status(ctx: ToolContext, order_id: str) -> dict[str, Any]:
+    # Approval records are deliberately left out: what Execution may rely on stays as before (E3, E4).
+    o = get_order(ctx.desk, order_id)
+    xos = [ctx.desk.exchange.orders[x] for x in o["exchange_order_ids"] if x in ctx.desk.exchange.orders]
+    return {**{k: o.get(k) for k in ("order_id", "status", "account_id", "symbol", "side", "qty", "order_type",
+                                     "limit_price", "order_hash")},
+            "exchange_orders": [{k: x[k] for k in ("exchange_order_id", "status", "filled")} for x in xos],
+            "filled_qty": sum(x["filled"] for x in xos)}
 
 
 @tool("cancel_order", "Cancel an open order at the exchange adapter.",

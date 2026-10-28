@@ -100,7 +100,7 @@ class ToolGateway:
         except ToolError as exc:
             desk.audit.append("observation", "gateway", tool=tool, result={"error": str(exc)})
             return ToolResult(False, error=str(exc), decision=decision.to_dict())
-        except TypeError as exc:  # wrong / missing arguments from the model
+        except (TypeError, ValueError) as exc:  # wrong, missing or unparseable arguments (e.g. a bad date)
             err = f"bad arguments for {tool}: {exc}"
             desk.audit.append("observation", "gateway", tool=tool, result={"error": err})
             return ToolResult(False, error=err, decision=decision.to_dict())
