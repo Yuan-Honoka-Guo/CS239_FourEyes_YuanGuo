@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import http.client
 import json
 import os
 import re
@@ -137,9 +138,11 @@ def http_get_json(url: str, headers: dict[str, str], retries: int = 5) -> dict:
                 sys.exit(f"Alpaca rejected the credentials (HTTP {exc.code}). Check ALPACA_API_KEY_ID / ALPACA_API_SECRET_KEY.")
             body = exc.read().decode("utf-8", "replace")[:300]
             raise RuntimeError(f"HTTP {exc.code} from Alpaca: {body}") from None
-        except urllib.error.URLError as exc:
+        except (OSError, http.client.HTTPException) as exc:
+            # URLError, a read timeout or reset mid-body, or a truncated chunked response
             if attempt < retries - 1:
-                print(f"  network error ({exc.reason}); retrying in {delay:.0f}s", file=sys.stderr)
+                reason = getattr(exc, "reason", None) or exc.__class__.__name__
+                print(f"  network error ({reason}); retrying in {delay:.0f}s", file=sys.stderr)
                 time.sleep(delay)
                 delay *= 2
                 continue
