@@ -50,6 +50,7 @@ def main() -> None:
             fh.write(json.dumps({"news_id": item["news_id"], "classifier_version": version,
                                  "published_at": item["published_at"], "source_tier": item["source_tier"],
                                  "label": label, "errors": errors}) + "\n")
+            fh.flush()   # keep finished labels if a later call fails; a rerun resumes from the cache
             n += 1
     print(f"classified {n} new items with classifier_version {version} -> {out}")
 

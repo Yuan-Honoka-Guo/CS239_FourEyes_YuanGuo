@@ -10,8 +10,10 @@ A custom backend callable can be injected (tests use scripted backends).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -43,20 +45,47 @@ class OpenAICompatBackend:
         self.model = model
         self.api_key = api_key
         self.timeout = timeout
+        self.json_schema_ok = True
+
+    def _post(self, body: dict[str, Any], retries: int = 3) -> dict[str, Any]:
+        """POST with backoff on timeouts, dropped connections, 429 and 5xx; other errors raise at once."""
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions", data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+        delay = 2.0
+        for attempt in range(retries):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (429, 500, 502, 503, 504) or attempt == retries - 1:
+                    raise
+            except (OSError, http.client.HTTPException):
+                if attempt == retries - 1:
+                    raise
+            time.sleep(delay)
+            delay *= 2
+        raise RuntimeError("unreachable")
 
     def __call__(self, request: dict[str, Any]) -> dict[str, Any]:
         body = dict(request, model=self.model)
         if not body.get("tools"):
             body.pop("tools", None)
             body.pop("tool_choice", None)
-        req = urllib.request.Request(
-            f"{self.base_url}/chat/completions", data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+        schema_mode = (body.get("response_format") or {}).get("type") == "json_schema"
+        if schema_mode and not self.json_schema_ok:
+            # Some OpenAI-compatible servers (e.g. DeepSeek) only accept json_object; the prompt spells out the schema.
+            body["response_format"] = {"type": "json_object"}
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                data = json.loads(resp.read())
-        except urllib.error.URLError as exc:
-            raise LLMError(f"LLM endpoint {self.base_url} unreachable: {exc}") from exc
+            data = self._post(body)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            if exc.code == 400 and schema_mode and self.json_schema_ok and "response_format" in detail:
+                self.json_schema_ok = False
+                return self(request)
+            raise LLMError(f"LLM endpoint {self.base_url} returned HTTP {exc.code}: {detail}") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise LLMError(f"LLM endpoint {self.base_url} unreachable: {exc!r}") from exc
         msg = data["choices"][0]["message"]
         out = {"role": "assistant", "content": msg.get("content") or ""}
         reasoning = msg.get("reasoning_content") or msg.get("reasoning")
@@ -94,7 +123,8 @@ class LLMClient:
             self._backend, self.model = stub_backend, "stub"
         elif self.mode in ("live", "record"):
             self._backend = OpenAICompatBackend(os.environ.get("LLM_BASE_URL", "http://localhost:8000/v1"),
-                                                self.model, os.environ.get("LLM_API_KEY", "local"))
+                                                self.model, os.environ.get("LLM_API_KEY", "local"),
+                                                float(os.environ.get("LLM_TIMEOUT", "300")))
         else:
             self._backend = None
         self.calls = 0
