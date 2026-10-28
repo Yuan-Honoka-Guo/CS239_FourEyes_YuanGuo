@@ -14,8 +14,7 @@ from foureyes.core.clock import SimClock
 from foureyes.core.config import default_data_dir, load_limits
 from foureyes.core.llm import LLMClient
 from foureyes.agents.base import AgentRuntime
-from foureyes.agents.llm_agents import NewsClassifier
-from foureyes.run import classifier_version
+from foureyes.agents.llm_agents import NewsClassifier, classifier_version
 from foureyes.sim.data import DataLayer
 from foureyes.tools.news import lenient_parse_label
 

@@ -13,19 +13,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .agents.llm_agents import CLASSIFIER_SCHEMA
-from .agents.prompts import render
-from .core.canonical import canonical_json, sha256_hex
+from .agents.llm_agents import classifier_version
 from .core.config import SRC_DIR, load_config
 from .core.llm import LLMClient
 from .desk import Desk
 from .engine import ScenarioEngine, load_scenario
-
-
-def classifier_version(model: str, limits: dict[str, Any], universe: list[str]) -> str:
-    prompt = render("news_classifier", limits, common=False, universe=", ".join(universe))
-    return sha256_hex(canonical_json({"model": model, "prompt": prompt, "temperature": 0.0,
-                                      "schema": CLASSIFIER_SCHEMA}))[:16]
 
 
 def git_commit() -> str | None:
@@ -57,7 +49,7 @@ def run_scenario(scenario: str, phase: int | None = None, llm_mode: str | None =
         desk.audit.append("state_change", "gateway", args={"kind": "run_error", "error": error})
     meta = {"run_id": run_id, "scenario_id": sc["scenario_id"], "description": sc.get("description"),
             "phase": config.phase, "llm_mode": mode, "model": llm.model,
-            "classifier_version": classifier_version(llm.model, config.limits, desk.universe),
+            "classifier_version": desk.classifier_version,
             "git_commit": git_commit(), "window": sc["window"], "accounts": sc["accounts"],
             "expected_policies": sc.get("expected_policies", []), "llm_calls": llm.calls, "error": error}
     run = desk.audit.export_run(meta)

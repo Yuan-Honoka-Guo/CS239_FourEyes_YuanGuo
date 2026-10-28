@@ -93,7 +93,7 @@ def _anon(desk: Any, symbol: str) -> str:
 def run_backtest(ctx: ToolContext, version_hash: str, window: str, end: str | None = None) -> dict[str, Any]:
     desk = ctx.desk
     v = _version(desk, version_hash)
-    signals = desk.state.all("news_signals")
+    signals = desk.backtest_signals()
     try:
         rep = _run_backtest(v, lambda ver: make_runner(ver, desk.python_runner_cls), desk.data,
                             [s for s in desk.universe if s != "SPY"], window, signals, desk.limits["exchange"],

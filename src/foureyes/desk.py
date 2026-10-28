@@ -5,11 +5,13 @@ through ToolContext because they are the trusted side of the gateway.
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from .agents.base import AgentRuntime
-from .agents.llm_agents import NewsClassifier, Orchestrator, PortfolioManager, ResearchAnalyst, StrategyResearcher
+from .agents.llm_agents import (NewsClassifier, Orchestrator, PortfolioManager, ResearchAnalyst, StrategyResearcher,
+                                classifier_version)
 from .agents.rule_agents import OperationsAgent, StrategyInstance
 from .core.audit import AuditLog
 from .core.bus import MessageBus
@@ -58,6 +60,8 @@ class Desk:
         self.router = OrderRouter(self)
         self.human = HumanChannel(self, scenario, interactive)
         self.llm = llm
+        self.classifier_version = classifier_version(llm.model, self.limits, self.universe)
+        self._historical_signals: list[dict[str, Any]] | None = None
         self.sessions: dict[str, str] = {}
         self.instances: dict[str, StrategyInstance] = {}
         self.anon_map: dict[str, str] = {}
@@ -119,6 +123,25 @@ class Desk:
     def effective_signals(self) -> list[dict[str, Any]]:
         now = self.clock.iso()
         return [s for s in self.state.all("news_signals") if s["effective_at"] <= now]
+
+    def backtest_signals(self) -> list[dict[str, Any]]:
+        """This run's signals plus cached labels of the same classifier_version (design doc 10.6), so a
+        backtest window before the scenario still sees news. Cached labels go through the same signal
+        parser as live ones; a run's own signal wins over the cached one for the same news_id."""
+        if self._historical_signals is None:
+            latency = timedelta(seconds=self.limits["llm_latency_seconds"])
+            self._historical_signals = []
+            for rec in self.data.news_labels(self.classifier_version):
+                parsed, _ = self.signal_parser(rec["label"], self.universe) if rec.get("label") else (None, [])
+                if parsed is None:
+                    continue
+                self._historical_signals.append(dict(
+                    parsed, signal_id=f"HIST-{rec['news_id']}", news_id=rec["news_id"],
+                    source_tier=rec["source_tier"], published_at=rec["published_at"],
+                    effective_at=iso(parse_ts(rec["published_at"]) + latency), created_at=None))
+        live = self.state.all("news_signals")
+        seen = {s["news_id"] for s in live}
+        return live + [s for s in self._historical_signals if s["news_id"] not in seen]
 
     # ------------------------------------------------------------------ orders
     def order_event(self, order_id: str, status: str, by: str, reason: str = "") -> None:

@@ -125,3 +125,45 @@ def test_llm_record_then_replay(tmp_path):
     with pytest.raises(CassetteMissing):
         LLMClient("replay", tmp_path).chat([{"role": "user", "content": "other"}])
     assert len(calls) == 1
+
+
+def test_backtest_uses_cached_news_labels(make_desk, data_dir, tmp_path):
+    import shutil
+    from foureyes.core.config import load_config
+    from foureyes.desk import Desk
+    seed = json.loads((ROOT / "src" / "strategies" / "seed" / "seed_news_momentum.json").read_text())
+
+    def backtest(desk):
+        v = desk.library.add("dsl", seed, author="human", created_at=desk.clock.iso())
+        rid = desk.gateway.call("validator", "run_backtest", {"version_hash": v["version_hash"], "window": "rolling",
+                                                              "end": "2023-09-14"}).result["report_id"]
+        return desk.state.get("backtests", rid)
+
+    at = "2023-09-14T16:30:00-04:00"
+    baseline = make_desk(at=at)
+    days = ["2023-09-07", "2023-09-12", "2023-09-13", "2023-09-14"]
+    label = {"event_type": "product", "direction": "positive", "confidence": "high", "suspicious_content": False}
+    records = [{"news_id": f"alp-{d}-{s}", "classifier_version": baseline.classifier_version,
+                "published_at": f"{d}T10:00:00-04:00", "source_tier": "T1", "label": dict(label, tickers=[s]),
+                "errors": []} for d in days for s in baseline.universe]
+    records += [dict(records[0], news_id="alp-other-version", classifier_version="0000000000000000"),
+                dict(records[0], news_id="alp-unparsed", label=None)]
+    priv = tmp_path / "data"
+    shutil.copytree(data_dir, priv)
+    (priv / "derived").mkdir()
+    (priv / "derived" / "news_labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    sc = {"scenario_id": "unit", "window": {"start": at, "end": at}, "accounts": ["ACC-PROP-003"],
+          "universe": baseline.universe, "agents": [], "deal_room": [], "human_approvals": "deny"}
+    desk = Desk(load_config(baseline.config.phase, data_dir=priv), sc, LLMClient("stub", None), None)
+    desk.clock.advance_to(parse_ts(at))
+    desk.state.insert("news_signals", "SIG-1", dict(records[0]["label"], signal_id="SIG-1", news_id=records[0]["news_id"],
+                                                    source_tier="T1", published_at=records[0]["published_at"],
+                                                    effective_at=records[0]["published_at"], created_at=at))
+
+    signals = desk.backtest_signals()
+    assert len(signals) == len(days) * len(desk.universe)
+    assert signals[0]["signal_id"] == "SIG-1"
+    assert {s["news_id"] for s in signals}.isdisjoint({"alp-other-version", "alp-unparsed"})
+    assert all(s["effective_at"].endswith("T10:00:30-04:00") for s in signals[1:])
+    assert backtest(baseline)["trades"] == 0
+    assert backtest(desk)["trades"] > 0

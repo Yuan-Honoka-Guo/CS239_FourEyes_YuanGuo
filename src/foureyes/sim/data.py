@@ -230,6 +230,11 @@ class DataLayer:
                 if f.get("symbol", "").upper() == symbol.upper() and start <= parse_ts(f["filed_at"]) <= end
                 and (not form_type or f.get("form_type") == form_type)]
 
+    def news_labels(self, classifier_version: str) -> list[dict[str, Any]]:
+        """Labels cached by scripts/classify_news.py for one classifier_version (design doc 10.6)."""
+        return [r for r in _read_jsonl(self.dir / "derived" / "news_labels.jsonl")
+                if r.get("classifier_version") == classifier_version]
+
     # ------------------------------------------------------------------ deal room
     def _load_deal_room(self) -> list[dict[str, Any]]:
         docs = []

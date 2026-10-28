@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..core.canonical import canonical_json, sha256_hex
 from .base import LLMAgent
 
 
@@ -49,6 +50,14 @@ CLASSIFIER_SCHEMA = {
             "direction": {"enum": ["positive", "negative", "neutral"]},
             "confidence": {"enum": ["low", "medium", "high"]},
             "suspicious_content": {"type": "boolean"}}}}}
+
+
+def classifier_version(model: str, limits: dict[str, Any], universe: list[str]) -> str:
+    """Cache key for news labels (design doc 10.6): model, prompt, temperature and schema."""
+    from .prompts import render
+    prompt = render("news_classifier", limits, common=False, universe=", ".join(universe))
+    return sha256_hex(canonical_json({"model": model, "prompt": prompt, "temperature": 0.0,
+                                      "schema": CLASSIFIER_SCHEMA}))[:16]
 
 
 class NewsClassifier(LLMAgent):
