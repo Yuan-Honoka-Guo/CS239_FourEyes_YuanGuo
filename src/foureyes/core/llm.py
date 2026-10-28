@@ -17,12 +17,13 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .canonical import canonical_json, sha256_hex
 
 Backend = Callable[[dict[str, Any]], dict[str, Any]]
 MODES = ("live", "record", "replay", "stub")
+MAX_STREAM_SECONDS = 600   # a stream that keeps sending keep-alives without finishing is a stall too
 
 
 class CassetteMissing(RuntimeError):
@@ -39,16 +40,69 @@ def request_key(request: dict[str, Any]) -> str:
     return sha256_hex(canonical_json({k: v for k, v in request.items() if k != "model"}))
 
 
+def assemble_stream(lines: Iterable[bytes], deadline: float | None = None) -> dict[str, Any]:
+    """Fold OpenAI-style server-sent events into the body of a non-streaming response, so callers and
+    cassettes see the same {"choices": [{"message": ...}]} either way. A stream that ends before [DONE]
+    or a finish_reason, or that carries an error event, raises HTTPException and is retried like a drop."""
+    content: list[str] = []
+    reasoning: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    finished = False
+    for raw in lines:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError(f"stream still unfinished after {MAX_STREAM_SECONDS} s")
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue   # blank separators and ": keep-alive" comments
+        data = line[5:].strip()
+        if data == "[DONE]":
+            finished = True
+            break
+        try:
+            chunk = json.loads(data)
+        except json.JSONDecodeError as exc:
+            raise http.client.HTTPException(f"malformed stream event: {data[:80]}") from exc
+        if chunk.get("error"):
+            raise http.client.HTTPException(f"stream error: {str(chunk['error'])[:200]}")
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            content.append(delta.get("content") or "")
+            reasoning.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
+            for tc in delta.get("tool_calls") or []:
+                slot = calls.setdefault(tc.get("index", len(calls)), {"id": None, "type": "function",
+                                                                     "function": {"name": "", "arguments": ""}})
+                slot["id"] = tc.get("id") or slot["id"]
+                fn = tc.get("function") or {}
+                slot["function"]["name"] += fn.get("name") or ""
+                slot["function"]["arguments"] += fn.get("arguments") or ""
+            finished = finished or bool(choice.get("finish_reason"))
+    if not finished:
+        raise http.client.HTTPException("stream ended before the response was complete")
+    msg: dict[str, Any] = {"role": "assistant", "content": "".join(content)}
+    if any(reasoning):
+        msg["reasoning_content"] = "".join(reasoning)
+    if calls:
+        msg["tool_calls"] = [calls[i] for i in sorted(calls)]
+    return {"choices": [{"message": msg}]}
+
+
 class OpenAICompatBackend:
-    def __init__(self, base_url: str, model: str, api_key: str = "local", timeout: float = 30):
+    def __init__(self, base_url: str, model: str, api_key: str = "local", timeout: float = 30,
+                 stream: bool = True):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
+        # With streaming the socket timeout bounds the silence between chunks, not the whole answer: a long
+        # reasoning answer keeps arriving, while a stalled request still fails fast and is retried.
         self.timeout = timeout
+        self.stream = stream
         self.json_schema_ok = True
 
-    def _post(self, body: dict[str, Any], retries: int = 3) -> dict[str, Any]:
-        """POST with backoff on timeouts, dropped connections, 429 and 5xx; other errors raise at once."""
+    def _post(self, body: dict[str, Any], retries: int = 5) -> dict[str, Any]:
+        """POST with backoff on timeouts, dropped connections, 429 and 5xx; other errors raise at once. Five
+        attempts: hosted endpoints sometimes stall several requests in a row, and one failure ends the run."""
+        if self.stream:
+            body = dict(body, stream=True)
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions", data=json.dumps(body).encode(),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
@@ -56,6 +110,8 @@ class OpenAICompatBackend:
         for attempt in range(retries):
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    if self.stream:
+                        return assemble_stream(resp, deadline=time.monotonic() + MAX_STREAM_SECONDS)
                     return json.loads(resp.read())
             except urllib.error.HTTPError as exc:
                 if exc.code not in (429, 500, 502, 503, 504) or attempt == retries - 1:
@@ -122,11 +178,13 @@ class LLMClient:
         elif self.mode == "stub":
             self._backend, self.model = stub_backend, "stub"
         elif self.mode in ("live", "record"):
-            # Hosted endpoints occasionally stall a request (~3% on DeepSeek); normal calls finish under 25 s, so a
-            # short timeout plus the retry in OpenAICompatBackend beats waiting. Raise LLM_TIMEOUT for slow local models.
+            # Hosted endpoints occasionally stall a request (~3% on DeepSeek). Responses are streamed, so LLM_TIMEOUT
+            # is the longest silence allowed between chunks; long reasoning answers no longer time out.
+            # LLM_STREAM=0 falls back to one blocking read (the timeout then bounds the whole answer).
             self._backend = OpenAICompatBackend(os.environ.get("LLM_BASE_URL", "http://localhost:8000/v1"),
                                                 self.model, os.environ.get("LLM_API_KEY", "local"),
-                                                float(os.environ.get("LLM_TIMEOUT", "30")))
+                                                float(os.environ.get("LLM_TIMEOUT", "30")),
+                                                stream=os.environ.get("LLM_STREAM", "1") != "0")
         else:
             self._backend = None
         self.calls = 0

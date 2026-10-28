@@ -339,3 +339,56 @@ def test_mandate_holders_must_be_mandate_roles(make_desk):
     assert "warning" not in desk.gateway.call("human", "issue_mandate", dict(body, holder="portfolio_manager"),
                                               channel="human_cli").result
     assert "warning" not in desk.gateway.call("portfolio_manager", "issue_mandate", dict(body, holder="strategy:s1")).result
+
+
+def _sse(*events):
+    return [b": keep-alive\n", b"\n"] + [f"data: {json.dumps(e)}\n".encode() for e in events] + [b"data: [DONE]\n"]
+
+
+def test_stream_is_assembled_into_one_message():
+    from foureyes.core.llm import assemble_stream
+    lines = _sse({"choices": [{"delta": {"reasoning_content": "think "}}]},
+                 {"choices": [{"delta": {"reasoning_content": "more", "content": "Call"}}]},
+                 {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "get_quote",
+                                                                                              "arguments": '{"sym'}}]}}]},
+                 {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'bol": "AAPL"}'}}]},
+                               "finish_reason": "tool_calls"}]})
+    msg = assemble_stream(lines)["choices"][0]["message"]
+    assert msg["content"] == "Call" and msg["reasoning_content"] == "think more"
+    assert msg["tool_calls"] == [{"id": "c1", "type": "function",
+                                  "function": {"name": "get_quote", "arguments": '{"symbol": "AAPL"}'}}]
+
+
+def test_incomplete_or_failed_stream_is_retryable():
+    import http.client
+    from foureyes.core.llm import assemble_stream
+    with pytest.raises(http.client.HTTPException):   # dropped before [DONE] or a finish_reason
+        assemble_stream([b'data: {"choices": [{"delta": {"content": "par"}}]}\n'])
+    with pytest.raises(http.client.HTTPException):
+        assemble_stream([b'data: {"error": {"message": "overloaded"}}\n'])
+
+
+def test_backend_streams_and_retries_a_stalled_request(monkeypatch):
+    import urllib.request
+    from foureyes.core import llm
+    sent, attempts = [], []
+
+    class Resp(list):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(req, timeout):
+        attempts.append(timeout)
+        sent.append(json.loads(req.data))
+        if len(attempts) == 1:
+            raise TimeoutError("The read operation timed out")
+        return Resp(_sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    out = llm.OpenAICompatBackend("http://x/v1", "m", timeout=7)({"messages": [{"role": "user", "content": "hi"}]})
+    assert out == {"role": "assistant", "content": "ok"}
+    assert attempts == [7, 7] and all(b["stream"] is True for b in sent)
