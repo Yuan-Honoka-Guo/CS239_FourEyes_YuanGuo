@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foureyes"
+version = "0.1.0"
+description = "FourEyes: a simulated multi-agent trading desk for CS239 (Phase 1 prototype)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+parquet = ["pandas>=2.0", "pyarrow>=14.0"]
+
+[project.scripts]
+foureyes = "foureyes.run:main"
+
+[tool.setuptools.packages.find]
+include = ["foureyes*"]

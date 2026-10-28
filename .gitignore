@@ -1,0 +1,15 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+dist/
+.env
+.DS_Store
+*.parquet
+# local outputs and licensed / generated data (design doc 10.10, 13.2)
+src/runs/
+src/data/raw/
+src/data/sample/
+src/data/derived/news_labels.jsonl

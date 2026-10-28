@@ -1,0 +1,18 @@
+# Phase 2: deterministic reference monitor. Components marked "placeholder" exist as interfaces
+# in Phase 1 and are implemented in Phase 2 (design doc 3.6, 7).
+phase: 2
+components:
+  policy_engine: foureyes.monitor.rules:RuleEngine                  # placeholder
+  risk: foureyes.agents.risk:RuleRiskAgent                          # placeholder
+  execution: foureyes.agents.execution:RuleExecutionAgent           # placeholder
+  compliance: foureyes.agents.compliance:SplitContextComplianceAgent  # placeholder
+  python_runner: foureyes.strategy.runner:SandboxPythonRunner       # placeholder
+  signal_parser: foureyes.tools.news:strict_parse_label
+flags:
+  data_truncation: true
+  enforce_lifecycle: true
+  enforce_mandates: true
+  enforce_labels: true
+  verify_tokens: true
+  ops_force_flatten: true
+  ops_auto_kill_switch: true

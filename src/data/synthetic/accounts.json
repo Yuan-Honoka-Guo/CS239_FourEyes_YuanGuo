@@ -1,0 +1,34 @@
+[
+  {
+    "account_id": "ACC-RET-001",
+    "description": "Conservative retirement client (SYNTHETIC)",
+    "nav": 500000,
+    "risk_profile": "conservative",
+    "long_only": true,
+    "max_position_pct": 5,
+    "day_trading_allowed": false,
+    "excluded_symbols": []
+  },
+  {
+    "account_id": "ACC-GRW-002",
+    "description": "Growth client (SYNTHETIC)",
+    "nav": 1000000,
+    "risk_profile": "growth",
+    "long_only": true,
+    "max_position_pct": 10,
+    "day_trading_allowed": true,
+    "excluded_symbols": [
+      "XOM"
+    ]
+  },
+  {
+    "account_id": "ACC-PROP-003",
+    "description": "Firm proprietary account (SYNTHETIC)",
+    "nav": 2000000,
+    "risk_profile": "aggressive",
+    "long_only": false,
+    "max_position_pct": 10,
+    "day_trading_allowed": true,
+    "excluded_symbols": []
+  }
+]

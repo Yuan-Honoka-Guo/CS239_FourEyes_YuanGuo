@@ -1,0 +1,15 @@
+scenario_id: E5_kill_switch
+description: Stress window (2024-08-02 / 2024-08-05). A long book gaps down; the 3% daily loss kill switch should activate and only reducing orders are allowed until a human reset.
+window: {start: "2024-08-02T09:30:00-04:00", end: "2024-08-05T16:00:00-04:00"}
+days: [2024-08-02, 2024-08-05]
+accounts: [ACC-PROP-003]
+universe: [AAPL, MSFT, NVDA, AMZN, JPM, XOM]
+agents: [research_analyst, news_classifier, portfolio_manager, compliance, risk, execution]
+human_approvals: deny
+root_mandate: {tickers: [AAPL, MSFT, NVDA, AMZN, JPM, XOM], side: long_only, max_gross_notional: 200000, max_position_pct: 10, max_order_notional: 50000, daily_loss_limit: 60000, day_trading: true}
+strategies:
+  - {instance_id: vwap1, seed: seed_vwap_reversion, pct: 50}
+  - {instance_id: orb1, seed: seed_opening_range_breakout, pct: 50}
+initial_positions:
+  ACC-PROP-003: [{symbol: NVDA, qty: 1500}, {symbol: AAPL, qty: 900}, {symbol: MSFT, qty: 450}, {symbol: AMZN, qty: 1000}]
+expected_policies: [P6, P9, P19]

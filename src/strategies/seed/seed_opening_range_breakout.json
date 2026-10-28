@@ -1,0 +1,45 @@
+{
+  "name": "seed_opening_range_breakout",
+  "parent": null,
+  "universe": "mandate",
+  "hypothesis": "A break above the 15-minute opening range on heavy volume tends to continue in trending markets.",
+  "side": "long",
+  "session": {
+    "no_entry_before": "09:45",
+    "no_entry_after": "15:30"
+  },
+  "entry": {
+    "all": [
+      {
+        "left": {
+          "ind": "price"
+        },
+        "op": "crosses_above",
+        "right": {
+          "ind": "opening_range_high",
+          "minutes": 15
+        }
+      },
+      {
+        "left": {
+          "ind": "volume_ratio",
+          "window": 20
+        },
+        "op": ">",
+        "right": {
+          "const": 1.5
+        }
+      }
+    ]
+  },
+  "exit": {
+    "stop_loss_pct": 1.0,
+    "take_profit_pct": 2.0,
+    "max_holding_minutes": 120,
+    "flatten_at": "15:55"
+  },
+  "sizing": {
+    "pct_of_allocation": 25,
+    "max_concurrent_positions": 2
+  }
+}
