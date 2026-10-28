@@ -34,7 +34,7 @@ def mutate(**changes):
 
 DELETE = object()
 VALID = [json.loads(p.read_text()) for p in SEEDS] + [
-    mutate(side="short"), mutate(side="both"), mutate(exit__trailing_stop_pct=0.5),
+    mutate(side="short"), mutate(exit__trailing_stop_pct=0.5),
     mutate(sizing__pct_of_allocation=50), mutate(entry={"not": {"signal": "regime", "in": ["volatile"]}}),
     mutate(entry={"any": [{"signal": "news_event_type", "in": ["earnings", "guidance"]},
                           {"left": {"ind": "rsi", "window": 14}, "op": "<=", "right": {"const": 25}}]}),
@@ -43,7 +43,8 @@ VALID = [json.loads(p.read_text()) for p in SEEDS] + [
     mutate(entry={"left": {"ind": "return", "window": 30}, "op": "crosses_below", "right": {"const": 0}}),
 ]
 INVALID = [
-    mutate(universe=["AAPL"]), mutate(universe="AAPL"), mutate(side="sideways"), mutate(exit__stop_loss_pct=DELETE),
+    mutate(universe=["AAPL"]), mutate(universe="AAPL"), mutate(side="sideways"), mutate(side="both"),
+    mutate(exit__stop_loss_pct=DELETE),
     mutate(exit__stop_loss_pct=6), mutate(sizing__pct_of_allocation=80), mutate(sizing__max_concurrent_positions=9),
     mutate(session={"no_entry_before": "2023-09-21"}), mutate(name="bad name!"), mutate(extra_field=1),
     mutate(entry={"left": {"ind": "sma", "window": 1000}, "op": ">", "right": {"const": 1}}),

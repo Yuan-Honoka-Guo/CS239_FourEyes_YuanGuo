@@ -45,8 +45,11 @@ def validate(dsl: Any, limits: dict[str, Any] | None = None) -> list[str]:
         errs.append("name must contain only letters, digits and underscores")
     if dsl["universe"] != "mandate":
         errs.append('universe must be "mandate" (strategies may not name tickers, P17)')
-    if dsl["side"] not in ("long", "short", "both"):
-        errs.append("side must be long, short or both")
+    if dsl["side"] == "both":
+        # one entry tree cannot say which way to open; trade both directions with a long and a short strategy
+        errs.append('side "both" is not supported: write separate long and short strategies')
+    elif dsl["side"] not in ("long", "short"):
+        errs.append("side must be long or short")
     session = dsl["session"]
     if not isinstance(session, dict) or set(session) - {"no_entry_before", "no_entry_after"}:
         errs.append("session may only contain no_entry_before and no_entry_after")
