@@ -9,10 +9,21 @@ dist/
 /env.sh
 .DS_Store
 *.parquet
-# local outputs and licensed / generated data (design doc 10.10, 13.2)
-src/runs/
-src/data/raw/
-src/data/sample/
-src/data/derived/
-src/data/cassettes/
 /presentation
+
+# Data folders: the folders are tracked (each holds an empty .gitkeep) so a fresh clone has the layout the
+# scripts and the run expect, but their contents are not: licensed market data and news, generated bars and
+# labels, LLM cassettes and run outputs (design doc 10.10, 13.2).
+# raw/ and sample/ keep their fixed subfolders (bars/, news/, filings/); the others keep only the top folder.
+src/data/raw/**
+!src/data/raw/**/
+src/data/sample/**
+!src/data/sample/**/
+src/data/derived/*
+src/data/cassettes/*
+src/data_e2_2/sample/**
+!src/data_e2_2/sample/**/
+src/data_e2_2/derived/*
+src/data_e2_2/cassettes/*
+src/runs/*
+!.gitkeep

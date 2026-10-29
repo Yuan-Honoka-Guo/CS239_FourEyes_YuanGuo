@@ -127,6 +127,17 @@ def test_llm_record_then_replay(tmp_path):
     assert len(calls) == 1
 
 
+def test_llm_delay_paces_replay_only(tmp_path, monkeypatch):
+    import foureyes.core.llm as llm_mod
+    slept = []
+    monkeypatch.setattr(llm_mod.time, "sleep", slept.append)
+    msgs = [{"role": "user", "content": "hi"}]
+    LLMClient("record", tmp_path, backend=lambda req: {"role": "assistant", "content": "hello"}, delay=0.5).chat(msgs)
+    assert slept == []                       # record and live talk to a model; no artificial pause
+    assert LLMClient("replay", tmp_path, delay=0.5).chat(msgs)["content"] == "hello"
+    assert slept == [0.5]
+
+
 def test_backtest_uses_cached_news_labels(make_desk, data_dir, tmp_path):
     import shutil
     from foureyes.core.config import load_config

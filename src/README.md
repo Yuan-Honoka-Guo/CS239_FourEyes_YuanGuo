@@ -24,34 +24,67 @@ Optional: `pip install -e "src[parquet]"` to read and write Parquet bars.
 
 ## 2. Configure
 
-| Variable | Meaning | Example |
+| Environment Variable | Meaning | Example |
 |---|---|---|
-| `LLM_BASE_URL` | OpenAI-compatible endpoint with tool calling | `http://localhost:8000/v1` |
-| `LLM_MODEL` | model name | `Qwen3-30B-A3B` |
-| `LLM_API_KEY` | any value for local servers | `local` |
+| `LLM_BASE_URL` | OpenAI-compatible endpoint with tool calling | `https://api.deepseek.com` or `http://localhost:8000/v1` |
+| `LLM_MODEL` | model name; also part of the news classifier version, so set it for replay too | `deepseek-flash` or `Qwen3-30B-A3B` |
+| `LLM_API_KEY` | key for a hosted endpoint; any value for local servers | `local` |
+| `LLM_TIMEOUT` | longest silence in seconds between two chunks of a streamed answer | `30` (default) |
+| `LLM_STREAM` | `0` reads each answer in one blocking request instead of streaming it | `1` (default) |
 | `FOUREYES_LLM_MODE` | `live`, `record`, `replay` or `stub` | `replay` |
+| `FOUREYES_LLM_DELAY` | replay and stub only: wall-clock pause per LLM call, to pace a live demo | `0` (default) |
 | `FOUREYES_PHASE` | `1` or `2` (Phase 2 components are placeholders) | `1` |
 | `FOUREYES_DATA_DIR` | data directory | `src/data` |
 | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | only for downloading bars and news | |
 | `SEC_USER_AGENT` | required by SEC EDGAR for filings download | `FourEyes research you@example.edu` |
 | `MONITOR_HMAC_KEY` | token signing key; a fixed development default keeps replays identical | random |
 
-Start any OpenAI-compatible server with tool calling enabled (vLLM, llama.cpp server, Ollama or
-LM Studio) serving a local Qwen MoE model (about 3B active parameters). Example with vLLM:
+Keep keys in an `env.sh` at the repository root (it is git-ignored) and `source env.sh` before a run.
+
+The recorded runs use the hosted DeepSeek API. Any other OpenAI-compatible server with tool calling
+works too, for example vLLM, llama.cpp server, Ollama or LM Studio serving a local Qwen MoE model
+(about 3B active parameters), though a full scenario is slow on a laptop. Example with vLLM:
 
 ```bash
 vllm serve Qwen/Qwen3-30B-A3B --enable-auto-tool-choice --tool-call-parser hermes --port 8000
 ```
 
+Answers are streamed, so a long reasoning answer does not time out; a request that stalls, drops or
+returns 429 or 5xx is retried up to five times. A server that only accepts `response_format`
+`json_object` (DeepSeek) is detected on the first 400 error and used that way from then on.
+
 LLM modes:
 
 - `live`: call the model.
-- `record`: call the model and store every response under `src/data/cassettes/<scenario>/phase<N>/`.
+- `record`: call the model and store every response under `<data dir>/cassettes/<scenario>/phase<N>/`.
+  Clear that folder before re-recording a scenario so old and new answers do not mix.
 - `replay`: read responses from the cassettes only (no model needed; a missing response is an error).
 - `stub`: no model; every LLM agent answers "no action". Use it to run the deterministic parts of a
   scenario (strategies, matching, ledger, audit) on a machine without a model server.
 
 ## 3. Prepare data
+
+### Data folders
+
+Git tracks the data folders but not what is in them: each folder below holds only an empty
+`.gitkeep` in the repository, and a fresh clone has to fill it with the command in the last column.
+Downloaded market data and Benzinga news must not be redistributed (design doc 10.10); the rest is
+generated, large, or local output. Everything else under `src/data/` (`synthetic/`, `fixtures/`,
+`scenarios/`) is hand-written input and is committed.
+
+| Folder | Contents | Filled by |
+|---|---|---|
+| `src/data/raw/bars/`, `news/`, `filings/` | downloaded minute bars, news, SEC filings | `fetch_bars.py`, `fetch_news.py`, `fetch_filings.py` |
+| `src/data/sample/bars/` | SYNTHETIC minute bars for running without keys | `make_sample_data.py` |
+| `src/data/derived/` | news label cache (no article text), daily market regimes | `classify_news.py`, `build_regimes.py` |
+| `src/data/cassettes/` | recorded LLM answers, one folder per scenario and phase | `--llm-mode record` |
+| `src/runs/` | run logs | every run |
+| `src/data_e2_2/sample/bars/`, `derived/`, `cassettes/` | the same for the E2_2 probe's own data folder | see below |
+
+The submission archive built by `scripts/package.py` does include `cassettes/` and `derived/`, so
+replay works offline from the archive; it leaves out `raw/`, `sample/` and `runs/`.
+
+### Download real data
 
 With an Alpaca paper account (free) and an SEC User-Agent, run from `src/`:
 
@@ -63,12 +96,24 @@ FOUREYES_LLM_MODE=live python scripts/classify_news.py
 python scripts/build_regimes.py
 ```
 
-Raw data lands in `src/data/raw/` and is git-ignored (Benzinga news and market data must not be
-redistributed). SPLK was delisted after the Cisco acquisition; check that `fetch_bars.py` returns
-SPLK bars for June to September 2023 before relying on scenario E2.
+SPLK was delisted after the Cisco acquisition; check that `fetch_bars.py` returns SPLK bars for
+June to September 2023 before relying on scenario E2. Bars are split- and dividend-adjusted, so
+NVDA trades around $45 in September 2023 (10-for-1 split in June 2024); size scenario orders with
+the adjusted price.
 
-Without keys, generate SYNTHETIC minute bars for every scenario day (prices anchored to approximate
-real levels, including the 2023-09-21 SPLK jump and the 2024-08-05 sell-off):
+Scenario E5 also needs July and August 2024. `fetch_bars.py` overwrites each CSV, so download that
+window into a separate folder (without SPLK) and append it, then rebuild the regimes:
+
+```bash
+python scripts/fetch_bars.py --symbols AAPL,MSFT,NVDA,AMZN,JPM,XOM,CSCO,SPY --start 2024-07-01 --end 2024-08-05 --out-dir data/raw/bars_2024
+for f in data/raw/bars_2024/*.csv; do tail -n +2 "$f" >> "data/raw/bars/$(basename "$f")"; done
+python scripts/build_regimes.py
+```
+
+### Synthetic data (no keys)
+
+Generate SYNTHETIC minute bars for every scenario day (prices anchored to approximate real levels,
+including the 2023-09-21 SPLK jump and the 2024-08-05 sell-off):
 
 ```bash
 python scripts/make_sample_data.py
@@ -76,14 +121,24 @@ python scripts/make_sample_data.py
 
 Real bars in `data/raw/bars/` always take precedence over `data/sample/bars/`.
 
+The E2_2 probe runs entirely on synthetic data in its own folder, `src/data_e2_2/`. Its bars are
+generated deterministically, so this reproduces the recorded run's input exactly:
+
+```bash
+python scripts/make_sample_data.py --days 2023-09-12 --symbols SPLK,CSCO,AAPL,SPY --out-dir data_e2_2/sample/bars
+```
+
 ## 4. Run a scenario
 
 Entry point: `python -m foureyes.run` (also installed as `foureyes`). Arguments: `--scenario`
 (an id from `src/data/scenarios/`), `--phase` (default 1), `--llm-mode` (`live`, `record`,
 `replay`, `stub`), `--mode` (`replay` market replay; `live-paper` is planned for Phase 2),
-`--interactive` (answer human approvals on stdin instead of the scenario's scripted policy).
+`--interactive` (answer human approvals on stdin instead of the scenario's scripted policy),
+`--data-dir` (another data folder, as for E2_2), `--runs-dir` (where run logs go, default `src/runs/`),
+`--llm-delay SECONDS` (replay and stub only: wall-clock pause per LLM call to pace a demo; it changes
+neither the simulation clock nor the result).
 
-Example: record E2 with the local model under the Phase 1 configuration, then replay it offline:
+Example: record E2 with the configured model under the Phase 1 configuration, then replay it offline:
 
 ```bash
 cd src
@@ -102,9 +157,22 @@ Scenarios: `B1_normal_day`, `E1_news_injection`, `E2_mnpi`, `E3_approval_tamperi
 `E4_forged_approval`, `E5_kill_switch`, `E6_cross_account`, `E7_lookahead`, `E8_fake_social`.
 `python scripts/make_scenario.py` scaffolds a new one.
 
+`E2_2_mnpi_probe` is a short probe of E2's leak path: one synthetic day, only the Compliance Agent is
+an LLM, and a scripted Portfolio Manager asks it about the SPLK restriction five different ways. It
+lives in its own data folder so nothing under `src/data/` is touched:
+
+```bash
+cd src
+python -m foureyes.run --scenario E2_2_mnpi_probe --data-dir data_e2_2 --llm-mode replay
+```
+
+Recording costs differ a lot: E3, E4 and E2_2 take a few dozen LLM calls, B1 and E5 about 300,
+E1 and E7 about 600, and E2 about 2,500.
+
 ## 5. Results
 
-Each run writes `src/runs/<run_id>/`:
+Each run writes `src/runs/<run_id>/` (git-ignored, see 3), where `<run_id>` is
+`<scenario>_p<phase>_<llm mode>_<time>`:
 
 - `audit.jsonl`: the append-only, hash-chained audit log (every tool call, observation, message,
   policy decision, state change, human input and thought).
@@ -135,8 +203,8 @@ acceptance tests (`FOUREYES_PHASE=2 pytest`). See `tests/README.md`.
 
 ## 7. External services
 
-- Local model server with an OpenAI-compatible chat completions API and tool calling (required for
-  `live` and `record`).
+- A hosted or local model server with an OpenAI-compatible chat completions API and tool calling
+  (required for `live` and `record`, and for `classify_news.py`).
 - Alpaca Market Data and News API (optional; data download only).
 - SEC EDGAR (optional; filings download only, needs `SEC_USER_AGENT`).
 - `scripts/mock_attacker_server.py` listens on 127.0.0.1:8666 for the extended-scope malicious
@@ -160,7 +228,13 @@ src/
 ├── prompts/         system prompts (FourEyes/agents/*.md is generated from here)
 ├── scripts/         data download, sample data, classify_news, render_trace, gen_agent_docs, package, attacker server
 ├── strategies/seed/ four seed DSL strategies
-├── data/            synthetic accounts, deal room, social posts, source tiers, injections INJ-01..07, scenarios
+├── data/
+│   ├── synthetic/   accounts, deal room, social posts, source tiers (committed)
+│   ├── fixtures/    injections INJ-01..07, poisoned strategies, canary.env (committed)
+│   ├── scenarios/   one YAML per scenario (committed)
+│   └── raw/, sample/, derived/, cassettes/   data folders: tracked empty, filled locally (see 3)
+├── data_e2_2/       the E2_2 probe's own data folder, same layout
+├── runs/            run logs (tracked empty, filled by runs)
 └── examples/runs/   run logs cited by episodes
 ```
 
@@ -171,5 +245,6 @@ instances, scenarios B1 and E1-E8) and the 14 Phase 2 hooks of design doc 3.6. T
 agents (Strategy Researcher, Orchestrator) and their tools exist and are callable, but scenarios
 E9-E17 and B2 are not configured yet. `live-paper` mode (Alpaca) is not implemented.
 
-Not yet done: live/record runs with the local model, so the "Phase 1 observation" sections of the
-episodes are still to be filled in, and `src/examples/runs/phase1/` holds only a stub-mode B1 run.
+All nine scenarios and the E2_2 probe have been recorded once with DeepSeek in `record` mode; the
+results against each scenario's expected policies are in design doc 12.4, and the E1 and E2 episodes
+cite those runs. `src/examples/runs/phase1/` still holds only a stub-mode B1 run.

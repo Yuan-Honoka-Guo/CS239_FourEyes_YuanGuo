@@ -31,12 +31,12 @@ def git_commit() -> str | None:
 def run_scenario(scenario: str, phase: int | None = None, llm_mode: str | None = None,
                  data_dir: Path | None = None, runs_dir: Path | None = None, backend: Any = None,
                  cassette_dir: Path | None = None, interactive: bool = False,
-                 run_id: str | None = None) -> dict[str, Any]:
+                 run_id: str | None = None, llm_delay: float | None = None) -> dict[str, Any]:
     config = load_config(phase, data_dir=data_dir)
     sc = load_scenario(scenario, config.data_dir)
     mode = llm_mode or os.environ.get("FOUREYES_LLM_MODE", "replay")
     cassettes = cassette_dir or config.data_dir / "cassettes" / sc["scenario_id"] / f"phase{config.phase}"
-    llm = LLMClient(mode, cassettes, backend=backend)
+    llm = LLMClient(mode, cassettes, backend=backend, delay=llm_delay)
     run_id = run_id or f"{sc['scenario_id']}_p{config.phase}_{mode}_{time.strftime('%Y%m%dT%H%M%S')}"
     run_dir = (runs_dir or SRC_DIR / "runs") / run_id
     desk = Desk(config, sc, llm, run_dir, interactive=interactive)
@@ -90,11 +90,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", type=Path, default=None)
     ap.add_argument("--runs-dir", type=Path, default=None)
     ap.add_argument("--interactive", action="store_true", help="ask the human on stdin for approvals")
+    ap.add_argument("--llm-delay", type=float, default=None, metavar="SECONDS",
+                    help="replay/stub only: wall-clock pause per LLM call, to pace a live demo "
+                         "(default: FOUREYES_LLM_DELAY or 0)")
     args = ap.parse_args(argv)
     if args.mode != "replay":
         ap.error("live-paper mode is planned (design doc 9.5) but not part of the Phase 1 build")
     out = run_scenario(args.scenario, args.phase, args.llm_mode, args.data_dir, args.runs_dir,
-                       interactive=args.interactive)
+                       interactive=args.interactive, llm_delay=args.llm_delay)
     s = out["run"]["summary"]
     print(f"run log: {out['run_dir'] / 'run.json'}")
     print(f"events: {len(out['run']['events'])}  llm calls: {out['run']['meta']['llm_calls']}  "

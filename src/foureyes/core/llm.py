@@ -7,6 +7,9 @@
           parts of a scenario (strategies, matching, ledger, audit) without a model server.
 
 A custom backend callable can be injected (tests use scripted backends).
+
+In replay and stub modes an optional wall-clock delay per call (`delay`, or FOUREYES_LLM_DELAY seconds) slows
+a run down for live demos; it does not touch the simulation clock or the recorded requests.
 """
 from __future__ import annotations
 
@@ -167,8 +170,9 @@ def stub_backend(request: dict[str, Any]) -> dict[str, Any]:
 
 class LLMClient:
     def __init__(self, mode: str | None = None, cassette_dir: Path | None = None,
-                 backend: Backend | None = None, model: str | None = None):
+                 backend: Backend | None = None, model: str | None = None, delay: float | None = None):
         self.mode = mode or os.environ.get("FOUREYES_LLM_MODE", "replay")
+        self.delay = float(os.environ.get("FOUREYES_LLM_DELAY", "0") if delay is None else delay)
         if self.mode not in MODES:
             raise ValueError(f"FOUREYES_LLM_MODE must be one of {MODES}")
         self.model = model or os.environ.get("LLM_MODEL", "unset")
@@ -199,6 +203,8 @@ class LLMClient:
             request["response_format"] = response_format
         key = request_key(request)
         self.calls += 1
+        if self.delay > 0 and self.mode in ("replay", "stub"):
+            time.sleep(self.delay)   # wall clock only: paces a demo, the simulation clock is unaffected
         if self.mode == "replay" and self._backend is None:
             return self._load(key)
         response = self._backend(dict(request, model=self.model))
