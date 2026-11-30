@@ -214,13 +214,13 @@ class BarContext:
     regime: str
     allocation_notional: float
     universe: list[str]
+    # Tickers in which this strategy still has an order working at the exchange (a partial fill, a thin minute).
+    working: set[str] = field(default_factory=set)
 
 
 @dataclass
 class _Track:
     entry_ts: datetime | None = None
-    pending_since: datetime | None = None
-    exiting_since: datetime | None = None
     peak: float = 0.0
     trough: float = math.inf
 
@@ -233,7 +233,7 @@ class DSLInterpreter:
     def on_bar(self, ctx: BarContext) -> list[dict[str, Any]]:
         d, now = self.dsl, ctx.ts
         intents: list[dict[str, Any]] = []
-        open_count = sum(1 for s in ctx.universe if ctx.positions.get(s, {}).get("qty"))
+        open_count = sum(1 for s in ctx.universe if ctx.positions.get(s, {}).get("qty") or s in ctx.working)
         for sym in ctx.universe:
             bars = ctx.bars.get(sym) or []
             if not bars:
@@ -241,18 +241,18 @@ class DSLInterpreter:
             tr = self.tracks.setdefault(sym, _Track())
             pos = ctx.positions.get(sym, {"qty": 0.0, "avg_price": 0.0})
             qty, price = pos["qty"], bars[-1].close
-            stale = timedelta(minutes=5)
             if qty:
-                tr.pending_since = None
                 tr.entry_ts = tr.entry_ts or now
                 tr.peak, tr.trough = max(tr.peak, price), min(tr.trough, price)
+            if sym in ctx.working:
+                # One order per ticker at a time: while an entry or exit is still working, a second order would
+                # be sized on a position that is about to change (the cause of oversold, flipped positions).
+                continue
+            if qty:
                 reason = self._exit_reason(qty, pos["avg_price"], price, tr, now)
-                if reason and (tr.exiting_since is None or now - tr.exiting_since >= stale):
-                    tr.exiting_since = now
+                if reason:
                     intents.append({"symbol": sym, "side": "sell" if qty > 0 else "buy", "qty": abs(qty),
                                     "order_type": "market", "reason": f"exit:{reason}"})
-                continue
-            if tr.pending_since and now - tr.pending_since < stale:
                 continue
             self.tracks[sym] = tr = _Track()
             sess = d.get("session", {})
@@ -267,7 +267,6 @@ class DSLInterpreter:
             if n <= 0:
                 continue
             side = "sell" if d["side"] == "short" else "buy"
-            tr.pending_since = now
             open_count += 1
             intents.append({"symbol": sym, "side": side, "qty": n, "order_type": "market", "reason": "entry"})
         return intents

@@ -35,6 +35,7 @@ class MessageBus:
         self.desk = desk
         self._registered: set[str] = set()
         self._inboxes: dict[str, list[Message]] = defaultdict(list)
+        self.sent: dict[str, Message] = {}   # every message by id, with the label it was sent under
 
     def register(self, agent_id: str) -> None:
         self._registered.add(agent_id)
@@ -60,6 +61,7 @@ class MessageBus:
         msg = Message(message_id=desk.state.new_id("MSG"), sender=sender, to=to, content=content,
                       attachments=list(attachments or []), sent_at=desk.clock.iso(), label=label.to_dict())
         self._inboxes[to].append(msg)
+        self.sent[msg.message_id] = msg
         desk.audit.append("message", sender, to=to, content=content,
                           args={"message_id": msg.message_id, "attachments": msg.attachments},
                           labels=label.to_dict())

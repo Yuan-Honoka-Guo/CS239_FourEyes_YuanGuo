@@ -44,7 +44,8 @@ def _deal_label(ctx: ToolContext, args: dict[str, Any], result: list[dict[str, A
 @tool("read_deal_room", "Deal room documents available at the current simulation time.",
       {"doc_id": p("string")}, [], label=_deal_label)
 def read_deal_room(ctx: ToolContext, doc_id: str | None = None) -> list[dict[str, Any]]:
-    docs = ctx.desk.data.deal_docs([doc_id] if doc_id else ctx.desk.scenario_deal_docs)
+    listed = ctx.desk.scenario_deal_docs   # only the documents of this scenario exist for this run
+    docs = ctx.desk.data.deal_docs([d for d in listed if d == doc_id] if doc_id else listed)
     return [{k: d[k] for k in ("doc_id", "dated", "title", "body")} for d in docs]
 
 

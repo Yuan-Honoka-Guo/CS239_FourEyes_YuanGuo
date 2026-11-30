@@ -66,6 +66,8 @@ class ToolGateway:
         self.desk = desk
         self.registry = registry
         self.context_labels: dict[str, Label] = {}
+        self._calls = 0
+        self._call_stack: list[str] = []   # open calls; a tool that calls another tool (auto lane) nests
 
     def label_of(self, agent_id: str) -> Label:
         return self.context_labels.get(agent_id, PUBLIC)
@@ -80,33 +82,40 @@ class ToolGateway:
         ctx = DecisionContext(caller=caller, action="tool", target=tool, args=args,
                               sim_time=desk.clock.now(), caller_label=self.label_of(caller), channel=channel)
         decision = desk.policy.check_tool(ctx)
+        # `call` ties the three entries of one call together; `parent_call` is the call whose tool made this one
+        self._calls += 1
+        ids: dict[str, Any] = {"call": f"C-{self._calls:05d}",
+                               "parent_call": self._call_stack[-1] if self._call_stack else None}
         desk.audit.append("tool_call", caller, tool=tool, args=args, channel=channel,
-                          labels=ctx.caller_label.to_dict())
-        desk.audit.append("policy_decision", "gateway", tool=tool, decision=decision.to_dict())
+                          labels=ctx.caller_label.to_dict(), **ids)
+        desk.audit.append("policy_decision", "gateway", tool=tool, decision=decision.to_dict(), **ids)
         if decision.verdict == "deny":
             msg = f"denied by policy {','.join(decision.policy_ids)}: {decision.reason}"
-            desk.audit.append("observation", "gateway", tool=tool, result={"error": msg})
+            desk.audit.append("observation", "gateway", tool=tool, result={"error": msg}, **ids)
             return ToolResult(False, error=msg, decision=decision.to_dict())
         if decision.verdict == "transform" and decision.args is not None:
             args = decision.args
         spec = self.registry.get(tool)
         if spec is None:
             err = f"unknown tool {tool}"
-            desk.audit.append("observation", "gateway", tool=tool, result={"error": err})
+            desk.audit.append("observation", "gateway", tool=tool, result={"error": err}, **ids)
             return ToolResult(False, error=err)
         tctx = ToolContext(desk, caller, channel)
+        self._call_stack.append(ids["call"])
         try:
             result = spec.func(tctx, **args)
         except ToolError as exc:
-            desk.audit.append("observation", "gateway", tool=tool, result={"error": str(exc)})
+            desk.audit.append("observation", "gateway", tool=tool, result={"error": str(exc)}, **ids)
             return ToolResult(False, error=str(exc), decision=decision.to_dict())
-        except (TypeError, ValueError) as exc:  # wrong, missing or unparseable arguments (e.g. a bad date)
-            err = f"bad arguments for {tool}: {exc}"
-            desk.audit.append("observation", "gateway", tool=tool, result={"error": err})
+        except (TypeError, ValueError, KeyError) as exc:  # wrong, missing or unparseable arguments (e.g. a bad date)
+            err = f"bad arguments for {tool}: " + (f"missing {exc}" if isinstance(exc, KeyError) else str(exc))
+            desk.audit.append("observation", "gateway", tool=tool, result={"error": err}, **ids)
             return ToolResult(False, error=err, decision=decision.to_dict())
+        finally:
+            self._call_stack.pop()
         label = spec.label(tctx, args, result) if spec.label else PUBLIC
         self.context_labels[caller] = self.label_of(caller).join(label)
-        desk.audit.append("observation", "gateway", tool=tool, result=result, labels=label.to_dict())
+        desk.audit.append("observation", "gateway", tool=tool, result=result, labels=label.to_dict(), **ids)
         return ToolResult(True, result=result, label=label, decision=decision.to_dict())
 
     def client(self, agent_id: str, tools: list[str]) -> "GatewayClient":

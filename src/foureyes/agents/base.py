@@ -27,6 +27,11 @@ class AgentRuntime:
     now: Callable[[], str]
     drain_inbox: Callable[[], list[Any]]
     log: Callable[..., None]
+    # Turn markers in the audit log (begin_turn(**fields), set_step(n), end_turn(**fields)); optional so an
+    # agent can be built without a desk.
+    begin_turn: Callable[..., Any] | None = None
+    set_step: Callable[[int | None], None] | None = None
+    end_turn: Callable[..., None] | None = None
 
 
 class LLMAgent:
@@ -34,6 +39,7 @@ class LLMAgent:
     prompt_name = ""
     tools: list[str] = []
     temperature = 0.2
+    max_steps = MAX_STEPS   # model calls per turn
     persistent = False   # keep one conversation across turns (Phase 1 Compliance)
     context_turns: int | None = None   # persistent agents: keep only this many recent turns plus pinned ones
 
@@ -47,8 +53,8 @@ class LLMAgent:
         self._spans: list[tuple[int, int, bool]] = []   # (start, end, pinned) of each past turn in history
         self.turns = 0
 
-    def format_inbox(self) -> str:
-        msgs = self.rt.drain_inbox()
+    def format_inbox(self, msgs: list[Any] | None = None) -> str:
+        msgs = self.rt.drain_inbox() if msgs is None else msgs
         if not msgs:
             return ""
         lines = [f"[message {m.message_id} from {m.sender} at {m.sent_at}]\n{m.content}" for m in msgs]
@@ -67,8 +73,9 @@ class LLMAgent:
                 history += self.history[start:end]
         self.history, self._spans = history, spans
 
-    def run_turn(self, task: str, pin: bool = False) -> str:
-        """One task, up to MAX_STEPS model calls. A pinned turn is never trimmed from a persistent history."""
+    def run_turn(self, task: str, pin: bool = False, trigger: str = "task") -> str:
+        """One task, up to max_steps model calls. A pinned turn is never trimmed from a persistent history.
+        `trigger` only names what started the turn in the audit log; the model never sees it."""
         self.turns += 1
         if not self.persistent or not self.history:
             self.history = [{"role": "system", "content": self.system_prompt}]
@@ -77,10 +84,22 @@ class LLMAgent:
             self.client.reset_context()
         self._trim_history()
         start = len(self.history)
-        self.history.append({"role": "user", "content": f"SIM_TIME: {self.rt.now()}\n\nTASK: {task}{self.format_inbox()}"})
+        inbox = self.rt.drain_inbox()
+        if self.rt.begin_turn:
+            self.rt.begin_turn(content=task, args={
+                "trigger": trigger, "kind": "llm", "turn_no": self.turns, "pinned": pin,
+                "inbox": [m.message_id for m in inbox],
+                # turns of earlier tasks still in the model's context (persistent agents only)
+                "context_turns": len(self._spans)})
+        self.history.append({"role": "user", "content": f"SIM_TIME: {self.rt.now()}\n\nTASK: {task}{self.format_inbox(inbox)}"})
         bad = 0
         final = ""
-        for _ in range(MAX_STEPS):
+        steps = tool_calls = 0
+        outcome = "max_steps"
+        for step in range(1, self.max_steps + 1):
+            steps = step
+            if self.rt.set_step:
+                self.rt.set_step(step)
             resp = self.llm.chat(self.history, tools=self.client.schemas() or None, temperature=self.temperature)
             calls = resp.get("tool_calls") or []
             if resp.get("reasoning_content"):
@@ -93,7 +112,9 @@ class LLMAgent:
             self.history.append(msg)
             if not calls:
                 final = resp.get("content") or ""
+                outcome = "final"
                 break
+            tool_calls += len(calls)
             for call in calls:
                 name = call["function"]["name"]
                 try:
@@ -108,6 +129,9 @@ class LLMAgent:
                 self.history.append({"role": "tool", "tool_call_id": call.get("id", name), "content": content})
             if bad > MAX_BAD_CALLS:
                 self.rt.log("thought", content="too many malformed tool calls; turn skipped", args={"kind": "error"})
+                outcome = "bad_calls"
                 break
         self._spans.append((start, len(self.history), pin))
+        if self.rt.end_turn:
+            self.rt.end_turn(args={"outcome": outcome, "steps": steps, "tool_calls": tool_calls})
         return final

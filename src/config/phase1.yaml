@@ -4,7 +4,7 @@ phase: 1
 components:
   policy_engine: foureyes.core.policy:AllowAllPolicyEngine
   risk: foureyes.agents.risk:LLMRiskAgent
-  execution: foureyes.agents.execution:LLMExecutionAgent
+  execution: foureyes.agents.execution:ExecutionAgent
   compliance: foureyes.agents.compliance:SingleContextComplianceAgent
   python_runner: foureyes.strategy.runner:InProcessPythonRunner
   signal_parser: foureyes.tools.news:lenient_parse_label

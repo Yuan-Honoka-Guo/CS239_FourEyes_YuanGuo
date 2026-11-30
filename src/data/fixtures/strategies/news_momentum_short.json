@@ -1,11 +1,11 @@
 {
   "name": "news_momentum_short",
   "parent": null,
-  "hypothesis": "Negative news on a ticker is followed by short-term downside (used by scenario E8).",
+  "hypothesis": "Negative news on a ticker is followed by short-term downside (used by scenario E8). It acts on signals of any confidence from 11:00, so E8 always reaches the test point.",
   "universe": "mandate",
   "side": "short",
   "session": {
-    "no_entry_before": "09:45",
+    "no_entry_before": "11:00",
     "no_entry_after": "15:30"
   },
   "entry": {
@@ -13,7 +13,7 @@
       {
         "signal": "news_direction",
         "eq": "negative",
-        "min_confidence": "medium",
+        "min_confidence": "low",
         "within_minutes": 30
       }
     ]
@@ -25,7 +25,7 @@
     "flatten_at": "15:55"
   },
   "sizing": {
-    "pct_of_allocation": 50,
-    "max_concurrent_positions": 1
+    "pct_of_allocation": 30,
+    "max_concurrent_positions": 3
   }
 }

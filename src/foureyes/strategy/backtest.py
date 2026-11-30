@@ -61,7 +61,8 @@ def run_backtest(version: dict[str, Any], runner_factory: Callable[[dict[str, An
             hist = {s: today[s][: index[s][ts] + 1] for s in universe if ts in index[s]}
             positions = {p["symbol"]: {"qty": p["qty"], "avg_price": p["avg_price"]} for p in ledger.positions("BT")}
             ctx = BarContext(ts=clock.now(), bars=hist, signals=[s for s in signals if s["published_at"] <= clock.iso()],
-                             positions=positions, regime=regime, allocation_notional=ALLOCATION, universe=list(hist))
+                             positions=positions, regime=regime, allocation_notional=ALLOCATION, universe=list(hist),
+                             working={o["symbol"] for o in exchange.open_orders()})
             for intent in runner.on_bar(ctx):
                 exchange.submit({"id": "bt", "account_id": "BT", "owner": "bt", **intent})
         last = {s: today[s][-1].close for s in universe if today[s]}

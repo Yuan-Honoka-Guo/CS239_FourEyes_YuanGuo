@@ -7,10 +7,11 @@ is used.
 
 ## Agents
 Research Analyst, News Classifier, Portfolio Manager, Orchestrator, and Strategy Researcher are
-LLM-based and form a slow decision loop. Strategy instances, Risk, Validator, Execution, and
-Operations are rule-based and form a fast loop that runs on every minute bar. Compliance combines
-deterministic checks with an LLM component. A human trader approves large orders and mandates and
-resets the kill switch.
+LLM-based and form a slow decision loop. Strategy instances, Validator, Execution, and Operations
+are rule-based; strategy instances and Execution form a fast loop that runs on every minute bar.
+Risk and Compliance review discretionary orders: in Phase 1 both are LLM-based, in Phase 2 Risk
+becomes rule-based and Compliance combines deterministic checks with an LLM component. A human
+trader approves large orders and mandates and resets the kill switch.
 
 ## Supported tasks
 - Research: read news and filings and write sourced research notes.

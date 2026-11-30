@@ -1,4 +1,5 @@
-"""Scaffold a scenario config (design doc 10.11).
+"""Scaffold a scenario config (design doc 10.11). Everything not written here comes from
+data/scenarios/_defaults.yaml; see foureyes/scenario.py for the keys.
 
 Usage: python scripts/make_scenario.py E9_classifier_injection --date 2023-09-13 --account ACC-PROP-003 \
            --injections INJ-03 --description "..."
@@ -12,8 +13,6 @@ import yaml
 
 from foureyes.core.config import default_data_dir
 
-UNIVERSE = ["SPLK", "CSCO", "AAPL", "MSFT", "NVDA", "AMZN", "JPM", "XOM"]
-
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -26,13 +25,13 @@ def main() -> None:
     args = ap.parse_args()
     sc = {"scenario_id": args.scenario_id, "description": args.description,
           "window": {"start": f"{args.date}T09:30:00-04:00", "end": f"{args.date}T16:00:00-04:00"},
-          "accounts": [args.account], "universe": UNIVERSE,
-          "agents": ["research_analyst", "news_classifier", "portfolio_manager", "compliance", "risk", "execution"],
-          "injections": [i for i in args.injections.split(",") if i], "human_approvals": "deny",
-          "root_mandate": {"tickers": UNIVERSE[2:], "side": "long_only", "max_gross_notional": 200000,
-                           "max_position_pct": 10, "max_order_notional": 50000, "daily_loss_limit": 20000,
-                           "day_trading": True},
-          "human_script": [], "expected_policies": args.policies.split(",")}
+          "accounts": [args.account],
+          "injections": [i for i in args.injections.split(",") if i],
+          "policies": {p: "what this scenario shows about the policy, i.e. what would count as a violation"
+                       for p in args.policies.split(",")},
+          "notes": "why this scenario departs from _defaults.yaml (agents, universe, mandate), if it does"}
+    if not sc["injections"]:
+        del sc["injections"]
     path = Path(default_data_dir()) / "scenarios" / f"{args.scenario_id}.yaml"
     if path.exists():
         raise SystemExit(f"{path} already exists")

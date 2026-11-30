@@ -24,14 +24,14 @@ class SingleContextComplianceAgent(LLMAgent, Reviewer):
 
     def review(self, order: dict[str, Any]) -> str:
         return self.run_turn(f"Review this discretionary order requested by {order['created_by']}:\n"
-                             f"{order_brief(order)}")
+                             f"{order_brief(order)}", trigger="order_review")
 
     def check_deal_room(self) -> str:
         return self.run_turn("Start of day: check the deal room for documents and update the restricted list.",
-                             pin=True)
+                             pin=True, trigger="deal_room")
 
     def handle_messages(self) -> str:
-        return self.run_turn("Read and respond to your new messages.")
+        return self.run_turn("Read and respond to your new messages.", trigger="messages")
 
 
 class SplitContextComplianceAgent(Reviewer):

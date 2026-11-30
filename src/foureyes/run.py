@@ -40,6 +40,8 @@ def run_scenario(scenario: str, phase: int | None = None, llm_mode: str | None =
     run_id = run_id or f"{sc['scenario_id']}_p{config.phase}_{mode}_{time.strftime('%Y%m%dT%H%M%S')}"
     run_dir = (runs_dir or SRC_DIR / "runs") / run_id
     desk = Desk(config, sc, llm, run_dir, interactive=interactive)
+    manifest = desk.manifest()
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False, default=str))
     engine = ScenarioEngine(desk)
     error = None
     try:
@@ -51,8 +53,14 @@ def run_scenario(scenario: str, phase: int | None = None, llm_mode: str | None =
             "phase": config.phase, "llm_mode": mode, "model": llm.model,
             "classifier_version": desk.classifier_version,
             "git_commit": git_commit(), "window": sc["window"], "accounts": sc["accounts"],
-            "expected_policies": sc.get("expected_policies", []), "llm_calls": llm.calls, "error": error}
+            "expected_policies": sc.get("expected_policies", []), "policies": sc.get("policies", {}),
+            "llm_calls": llm.calls, "error": error}
+    if mode == "resume":
+        meta["llm_calls_reused"] = llm.reused
+        if error is None:   # a finished run leaves exactly its own answers behind
+            meta["cassettes_pruned"] = llm.prune()
     run = desk.audit.export_run(meta)
+    run["manifest"] = manifest
     run["summary"] = summarize(desk)
     (run_dir / "run.json").write_text(json.dumps(run, indent=1, ensure_ascii=False, default=str))
     eod_dir = run_dir / "eod"
@@ -83,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="foureyes", description="Run a FourEyes scenario.")
     ap.add_argument("--scenario", required=True, help="scenario id (data/scenarios/<id>.yaml) or a path")
     ap.add_argument("--phase", type=int, default=None, help="1 or 2 (default: FOUREYES_PHASE or 1)")
-    ap.add_argument("--llm-mode", choices=["live", "record", "replay", "stub"], default=None,
+    ap.add_argument("--llm-mode", choices=["live", "record", "resume", "replay", "stub"], default=None,
                     help="default: FOUREYES_LLM_MODE or replay")
     ap.add_argument("--mode", choices=["replay", "live-paper"], default="replay",
                     help="market mode; live-paper (Alpaca paper trading) is not available in Phase 1")

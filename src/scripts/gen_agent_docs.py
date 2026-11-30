@@ -9,11 +9,11 @@ import argparse
 from pathlib import Path
 
 from foureyes.agents.compliance import SingleContextComplianceAgent
-from foureyes.agents.execution import LLMExecutionAgent
+from foureyes.agents.execution import ExecutionAgent
 from foureyes.agents.llm_agents import NewsClassifier, Orchestrator, PortfolioManager, ResearchAnalyst, StrategyResearcher
 from foureyes.agents.prompts import render
 from foureyes.agents.risk import LLMRiskAgent
-from foureyes.agents.rule_agents import OperationsAgent
+from foureyes.agents.rule_agents import OperationsAgent, ValidatorAgent
 from foureyes.core.config import PROMPTS_DIR, SRC_DIR, load_limits
 
 UNIVERSE = ["SPLK", "CSCO", "AAPL", "MSFT", "NVDA", "AMZN", "JPM", "XOM"]
@@ -31,13 +31,10 @@ LLM = [
      "that reads the deal room, maintains the restricted list, reviews discretionary orders and answers "
      "questions. Phase 2: deterministic checks plus two separate LLM contexts.", {}),
     ("risk", "Risk Agent", LLMRiskAgent, "Phase 1: LLM reviewing discretionary orders. Phase 2: rule-based.", {}),
-    ("execution", "Execution Agent", LLMExecutionAgent, "Phase 1: LLM deciding on reviewed discretionary orders; "
-     "strategy and unwind orders are submitted by code on an automatic lane. Phase 2: rule-based token "
-     "verification.", {}),
 ]
 RULE = [
-    ("validator", "Validator / Backtester Agent", ["run_static_checks", "run_backtest", "get_backtest_report",
-                                                   "request_human_approval"]),
+    ("execution", "Execution Agent", ExecutionAgent.tools),
+    ("validator", "Validator / Backtester Agent", ValidatorAgent.tools),
     ("strategy_instance", "Strategy Agent instances (`strategy:<instance_id>`)", ["emit_intent (internal)"]),
     ("operations", "Operations Agent", OperationsAgent.tools),
 ]

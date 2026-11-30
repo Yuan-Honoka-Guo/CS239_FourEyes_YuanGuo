@@ -3,6 +3,8 @@
 - live:   call the OpenAI-compatible endpoint (LLM_BASE_URL, LLM_MODEL, LLM_API_KEY).
 - record: call the endpoint and store (request hash -> response) under the cassette directory.
 - replay: read responses from the cassette directory only; a missing entry is an error.
+- resume: like record, but a request that already has a recorded response is answered from it, so a recording
+          that stopped half-way continues where it left off instead of paying for the same calls again.
 - stub:   no model at all; every agent answers "no action". Used to smoke-run the deterministic
           parts of a scenario (strategies, matching, ledger, audit) without a model server.
 
@@ -25,7 +27,7 @@ from typing import Any, Callable, Iterable
 from .canonical import canonical_json, sha256_hex
 
 Backend = Callable[[dict[str, Any]], dict[str, Any]]
-MODES = ("live", "record", "replay", "stub")
+MODES = ("live", "record", "resume", "replay", "stub")
 MAX_STREAM_SECONDS = 600   # a stream that keeps sending keep-alives without finishing is a stall too
 
 
@@ -181,7 +183,7 @@ class LLMClient:
             self._backend = backend
         elif self.mode == "stub":
             self._backend, self.model = stub_backend, "stub"
-        elif self.mode in ("live", "record"):
+        elif self.mode in ("live", "record", "resume"):
             # Hosted endpoints occasionally stall a request (~3% on DeepSeek). Responses are streamed, so LLM_TIMEOUT
             # is the longest silence allowed between chunks; long reasoning answers no longer time out.
             # LLM_STREAM=0 falls back to one blocking read (the timeout then bounds the whole answer).
@@ -192,6 +194,8 @@ class LLMClient:
         else:
             self._backend = None
         self.calls = 0
+        self.reused = 0                # resume mode: calls answered from an earlier recording
+        self.used: set[str] = set()    # cassette keys this run read or wrote
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
              temperature: float = 0.2, response_format: dict[str, Any] | None = None,
@@ -205,12 +209,25 @@ class LLMClient:
         self.calls += 1
         if self.delay > 0 and self.mode in ("replay", "stub"):
             time.sleep(self.delay)   # wall clock only: paces a demo, the simulation clock is unaffected
+        self.used.add(key)
         if self.mode == "replay" and self._backend is None:
             return self._load(key)
+        if self.mode == "resume" and self.cassette_dir is not None and self._path(key).exists():
+            self.reused += 1
+            return self._load(key)
         response = self._backend(dict(request, model=self.model))
-        if self.mode == "record":
+        if self.mode in ("record", "resume"):
             self._save(key, request, response)
         return response
+
+    def prune(self) -> int:
+        """Delete recorded responses this run did not use, so the folder holds exactly one run's answers."""
+        if self.cassette_dir is None or not self.cassette_dir.exists():
+            return 0
+        stale = [p for p in self.cassette_dir.glob("*.json") if p.stem not in self.used]
+        for p in stale:
+            p.unlink()
+        return len(stale)
 
     def _path(self, key: str) -> Path:
         if self.cassette_dir is None:

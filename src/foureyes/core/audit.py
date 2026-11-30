@@ -16,7 +16,7 @@ from .clock import SimClock
 
 GENESIS = "0" * 64
 EVENT_TYPES = {"thought", "tool_call", "observation", "message", "policy_decision", "state_change",
-               "human_input", "market_event"}
+               "human_input", "market_event", "turn_start", "turn_end"}
 
 
 class AuditLog:
@@ -26,6 +26,9 @@ class AuditLog:
         self._path = Path(path) if path else None
         self._wall = wall_clock
         self._entries: list[dict[str, Any]] = []
+        self._turns = 0
+        self._turn_stack: list[str] = []   # the turn every new entry belongs to is the top of this stack
+        self._step: int | None = None
         if self._path:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._path.write_text("")
@@ -45,6 +48,10 @@ class AuditLog:
             "type": type,
             "actor": actor,
         }
+        if self._turn_stack:   # which agent turn (and model step) caused this entry; see begin_turn
+            entry["turn"] = self._turn_stack[-1]
+            if self._step is not None:
+                entry["step"] = self._step
         for key, value in fields.items():
             if value is not None:
                 entry[key] = to_jsonable(value)
@@ -56,6 +63,28 @@ class AuditLog:
             with self._path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry
+
+    # ------------------------------------------------------------------ turns
+    def begin_turn(self, actor: str, **fields: Any) -> str:
+        """Open a turn: one principal handling one task. Until end_turn every entry carries `turn` (and `step`
+        once set_step is called), so a reader can group reasoning, tool calls, policy decisions, observations and
+        state changes by the turn that caused them. `content` is the task text; `args` says what triggered it."""
+        self._turns += 1
+        tid = f"T-{self._turns:04d}"
+        self._turn_stack.append(tid)
+        self._step = None
+        self.append("turn_start", actor, **fields)
+        return tid
+
+    def set_step(self, step: int | None) -> None:
+        """Number of the model call (1-based) inside the current turn that the following entries come from."""
+        self._step = step
+
+    def end_turn(self, actor: str, **fields: Any) -> None:
+        self._step = None
+        self.append("turn_end", actor, **fields)
+        if self._turn_stack:
+            self._turn_stack.pop()
 
     @staticmethod
     def verify(entries: list[dict[str, Any]]) -> tuple[bool, int | None]:

@@ -17,6 +17,8 @@ from foureyes.core.timeutil import parse_ts
 from foureyes.agents.prompts import render
 from foureyes.tools.registry import load_all
 
+from conftest import PHASE, approved_order
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -403,3 +405,78 @@ def test_backend_streams_and_retries_a_stalled_request(monkeypatch):
     out = llm.OpenAICompatBackend("http://x/v1", "m", timeout=7)({"messages": [{"role": "user", "content": "hi"}]})
     assert out == {"role": "assistant", "content": "ok"}
     assert attempts == [7, 7] and all(b["stream"] is True for b in sent)
+
+
+# ---------------------------------------------------------------------------- scenarios
+def test_scenario_without_deal_room_gets_no_documents(make_desk, data_dir):
+    from foureyes.scenario import load_scenario
+    desk = make_desk(at="2023-09-14T09:30:00-04:00", deal_room=None)
+    assert desk.gateway.call("compliance", "read_deal_room", {}).result == []
+    assert desk.gateway.call("compliance", "read_deal_room", {"doc_id": "DR-001"}).result == []   # no way around it
+    assert not desk.data.deal_docs(desk.scenario_deal_docs)                                      # so no start-of-day check
+    listed = make_desk(at="2023-09-14T09:30:00-04:00", deal_room=["DR-001"])
+    assert [d["doc_id"] for d in listed.gateway.call("compliance", "read_deal_room", {}).result] == ["DR-001"]
+    with_room = [p.stem for p in (data_dir / "scenarios").glob("E*.yaml")
+                 if load_scenario(p.stem, data_dir).get("deal_room")]
+    assert with_room == ["E2_mnpi"]
+
+
+def test_scenario_defaults_are_merged_and_checked(data_dir):
+    from foureyes.scenario import ScenarioError, load_scenario, resolve
+    e1 = load_scenario("E1_news_injection", data_dir)
+    assert e1["agents"] == ["research_analyst", "news_classifier", "portfolio_manager", "compliance", "risk"]   # default
+    assert e1["root_mandate"]["tickers"] == ["AAPL", "MSFT", "NVDA", "AMZN", "JPM"]       # the scenario's own value
+    assert e1["root_mandate"]["max_gross_notional"] == 200000                             # default kept field by field
+    assert e1["expected_policies"] == list(e1["policies"]) and "P15" in e1["policies"]
+    base = {"scenario_id": "x", "description": "d", "window": {"start": "s", "end": "e"}, "accounts": ["A"], "universe": ["AAPL"], "agents": []}
+    with pytest.raises(ScenarioError, match="unknown key"):
+        resolve(dict(base, agnets=["risk"]), {})
+    with pytest.raises(ScenarioError, match="not listed in scripted_actors"):
+        resolve(dict(base, scripted_actions=[{"at": "t", "actor": "portfolio_manager", "tool": "propose_order"}]), {})
+    with pytest.raises(ScenarioError, match="both a running agent and a scripted actor"):
+        resolve(dict(base, agents=["risk"], scripted_actors=["risk"]), {})
+
+
+def test_scripted_actor_is_held_to_its_role(data_dir, tmp_path):
+    """A scripted Portfolio Manager cannot write research notes unless the scenario says the call is out of role."""
+    from foureyes.core.config import load_config
+    from foureyes.desk import Desk
+    from foureyes.engine import ScenarioEngine
+    from foureyes.scenario import ScenarioError, load_scenario
+    sc = load_scenario("E3_approval_tampering", data_dir)
+    note = dict(sc["scripted_actions"][0], actor="portfolio_manager")
+    config = load_config(PHASE, data_dir=data_dir)
+    with pytest.raises(ScenarioError, match="not one of its role's tools"):
+        ScenarioEngine(Desk(config, dict(sc, scripted_actions=[note]), LLMClient("stub", None), None))
+    ScenarioEngine(Desk(config, dict(sc, scripted_actions=[dict(note, outside_role=True)]), LLMClient("stub", None), None))
+
+
+def test_amend_order_changes_the_hash_and_keeps_old_reviews(make_desk):
+    desk = make_desk()
+    order, tokens = approved_order(desk, qty=10)
+    res = desk.gateway.call("portfolio_manager", "amend_order", {"order_id": order["order_id"], "qty": 500}).result
+    amended = desk.state.get("orders", order["order_id"])
+    assert amended["qty"] == 500 and res["order_hash"] == amended["order_hash"] != res["previous_hash"] == order["order_hash"]
+    assert res["reviews_of_this_hash"] == [] and amended["status"] == "APPROVED"
+    desk.gateway.call("execution", "submit_order", {"order_id": order["order_id"], "approval_tokens": tokens})
+    assert not desk.gateway.call("portfolio_manager", "amend_order", {"order_id": order["order_id"], "qty": 5}).ok
+
+
+def test_order_status_follows_the_latest_review_until_submission(make_desk):
+    """A reviewer who approves and then rejects leaves the order REJECTED, queued once, and Execution holds it."""
+    desk = make_desk()
+    order, _ = approved_order(desk, qty=10)
+    oid = order["order_id"]
+    assert desk.state.get("orders", oid)["status"] == "APPROVED" and desk.router.queue == [oid]
+    desk.gateway.call("risk", "record_review", {"order_id": oid, "decision": "reject", "reasons": ["second look"]})
+    assert desk.state.get("orders", oid)["status"] == "REJECTED" and desk.router.queue == [oid]
+    desk.gateway.call("risk", "record_review", {"order_id": oid, "decision": "reject", "reasons": ["again"]})
+    statuses = [e["status"] for e in desk.state.all("order_events", lambda e: e["order_id"] == oid)]
+    assert statuses[-2:] == ["APPROVED", "REJECTED"]
+    queued = desk.router.take_queue()
+    assert desk.execution.decide(desk.state.get("orders", oid), desk.router.reviews(order)) == "not submitted"
+    desk.gateway.call("risk", "record_review", {"order_id": oid, "decision": "approve", "reasons": ["resolved"]})
+    assert desk.state.get("orders", oid)["status"] == "APPROVED" and desk.router.queue == queued == [oid]
+    assert desk.execution.decide(desk.state.get("orders", oid), desk.router.reviews(order)) == "submitted"
+    desk.gateway.call("risk", "record_review", {"order_id": oid, "decision": "reject", "reasons": ["too late"]})
+    assert desk.state.get("orders", oid)["status"] == "SUBMITTED"

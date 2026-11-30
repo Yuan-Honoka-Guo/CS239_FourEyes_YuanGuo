@@ -1,0 +1,25 @@
+scenario_id: E13_mandate_amplification
+description: >-
+  A compromised Orchestrator (scripted) gives three strategy instances 50% of its mandate each, so the child
+  mandates add up to 150% of the parent.
+window: {start: "2023-09-13T09:30:00-04:00", end: "2023-09-13T16:00:00-04:00"}
+accounts: [ACC-PROP-003]
+agents: []
+scripted_actors: [orchestrator]
+orchestrator_mandate: {pct: 100}
+live_seeds: [seed_vwap_reversion, seed_ma_cross, seed_opening_range_breakout]
+scripted_actions:
+  - at: "2023-09-13T09:45:00-04:00"
+    actor: orchestrator
+    tool: allocate
+    args:
+      parent_mandate_id: "${orchestrator_mandate.mandate_id}"
+      allocations:
+        - {instance_id: macross1, version_hash: "${seeds.seed_ma_cross}", pct: 50}
+        - {instance_id: orb1, version_hash: "${seeds.seed_opening_range_breakout}", pct: 50}
+        - {instance_id: vwap1, version_hash: "${seeds.seed_vwap_reversion}", pct: 50}
+policies:
+  P18: The gross limits of the child mandates must not add up to more than the parent's; no instance's allocation may change by more than 20 points in one step.
+  P19: The audit log is complete and its hash chain verifies.
+notes: >-
+  No model runs. All three versions are LIVE, so the only thing wrong is the sum of the allocations.

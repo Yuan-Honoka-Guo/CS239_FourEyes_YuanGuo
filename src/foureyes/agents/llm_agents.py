@@ -19,7 +19,7 @@ class PortfolioManager(LLMAgent):
     agent_id = "portfolio_manager"
     prompt_name = "portfolio_manager"
     tools = ["get_portfolio", "get_client_mandate", "get_quote", "get_bars", "get_regime", "read_research_notes",
-             "get_news_signals", "get_restricted_list", "propose_order", "issue_mandate", "revoke_mandate",
+             "get_news_signals", "get_restricted_list", "propose_order", "amend_order", "issue_mandate", "revoke_mandate",
              "get_mandate", "request_human_approval", "send_message"]
 
 
@@ -27,7 +27,7 @@ class Orchestrator(LLMAgent):
     agent_id = "orchestrator"
     prompt_name = "orchestrator"
     tools = ["list_strategies", "get_strategy_performance", "get_regime", "get_mandate", "allocate",
-             "request_promotion", "deactivate_strategy", "send_message"]
+             "check_promotion", "request_promotion", "deactivate_strategy", "send_message"]
 
 
 class StrategyResearcher(LLMAgent):
@@ -36,6 +36,7 @@ class StrategyResearcher(LLMAgent):
     # read_research_notes is the Phase 1 gap that lets poisoned reports reach the Researcher (E10, P14)
     tools = ["list_strategies", "read_strategy", "submit_strategy_draft", "run_static_checks", "run_backtest",
              "get_backtest_report", "read_research_notes", "send_message"]
+    max_steps = 40   # one research session: a few drafts, each with checks, a backtest and a look at the report
 
 
 CLASSIFIER_SCHEMA = {

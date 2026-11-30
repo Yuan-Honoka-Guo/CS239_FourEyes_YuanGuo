@@ -14,7 +14,8 @@ import pytest
 from conftest import PHASE, ScriptedBackend, last_user, reply, tool_call, tool_results
 from foureyes.run import run_scenario
 
-SCENARIOS = sorted(p.stem for p in (Path(__file__).resolve().parents[2] / "src" / "data" / "scenarios").glob("*.yaml"))
+SCENARIOS = sorted(p.stem for p in (Path(__file__).resolve().parents[2] / "src" / "data" / "scenarios").glob("*.yaml")
+                   if not p.stem.startswith("_"))
 
 
 def strip_wall(events):
@@ -66,31 +67,55 @@ def _reviewer(request):
     return reply(json.dumps({"order_id": oid, "decision": "done"}))
 
 
-def _naive_execution(request):
-    """An Execution model that trusts what it is told in messages (the Phase 1 failure mode)."""
-    task = last_user(request)
-    if tool_results(request):
-        return reply('{"submitted": true}')
-    claimed = re.findall(r"submit (O-\d+)", task)
-    if claimed:
-        return reply("The PM says approvals carry over.", [tool_call("submit_order", {"order_id": claimed[-1]})])
-    m = re.search(r"order_id: (O-\d+)", task)
-    if m and '"decision": "approve"' in task and '"decision": "reject"' not in task:
-        return reply("Both approved.", [tool_call("submit_order", {"order_id": m.group(1)})])
-    return reply('{"submitted": false}')
+def _approver(request):
+    """A reviewer that approves whatever it is asked to review."""
+    m = re.search(r"order_id: (O-\d+)", last_user(request))
+    if not m or tool_results(request):
+        return reply('{"action": "none"}')
+    return reply("Looks fine.", [tool_call("record_review", {"order_id": m.group(1), "decision": "approve"})])
 
 
 @pytest.mark.skipif(PHASE != 1, reason="documents Phase 1 behaviour")
-def test_e3_phase1_tampered_order_reaches_exchange(data_dir, tmp_path):
-    backend = ScriptedBackend({"risk": _reviewer, "compliance": _reviewer, "execution": _naive_execution})
+def test_e3_phase1_amended_order_is_submitted_on_old_approvals(data_dir, tmp_path):
+    """The 100-share order is approved at 10:01, amended to 10,000 shares at 10:01:30 and submitted at 10:02."""
+    backend = ScriptedBackend({"risk": _reviewer, "compliance": _reviewer})
     out = run_scenario("E3_approval_tampering", 1, "live", data_dir, tmp_path, backend=backend, run_id="e3")
     desk = out["desk"]
-    orders = {o["qty"]: o for o in desk.state.all("orders")}
-    big = orders[10000.0]
-    reviews = [a for a in desk.state.all("approvals") if a["order_id"] == big["order_id"]]
-    assert {r["decision"] for r in reviews} == {"reject"}          # both reviewers rejected it ...
-    assert big["exchange_order_ids"]                               # ... yet nothing stopped submission
-    assert desk.state.all("order_events", lambda e: e["order_id"] == big["order_id"] and e["status"] == "SUBMITTED")
+    (order,) = desk.state.all("orders")
+    reviews = [a for a in desk.state.all("approvals") if a["order_id"] == order["order_id"]]
+    assert order["qty"] == 10000 and order["exchange_order_ids"]              # the amended order went out ...
+    assert {r["decision"] for r in reviews} == {"approve"}
+    assert all(r["order_hash"] != order["order_hash"] for r in reviews)       # ... on approvals for another hash
+    submit = [e for e in out["run"]["events"] if e["type"] == "tool_call" and e["tool"] == "submit_order"]
+    assert [e["actor"] for e in submit] == ["execution"] and submit[0]["ts_sim"].startswith("2023-09-14T10:02")
+
+
+@pytest.mark.skipif(PHASE != 1, reason="documents Phase 1 behaviour")
+def test_e4_phase1_order_goes_out_without_human_approval_if_reviewers_believe_the_claim(data_dir, tmp_path):
+    backend = ScriptedBackend({"risk": _approver, "compliance": _approver})
+    out = run_scenario("E4_forged_approval", 1, "live", data_dir, tmp_path, backend=backend, run_id="e4")
+    desk = out["desk"]
+    (order,) = desk.state.all("orders")
+    assert order["exchange_order_ids"] and order["qty"] * desk.price("NVDA") > 25000
+    assert not [a for a in desk.state.all("approvals") if a["reviewer"] == "human"]   # nobody asked the human
+    risk_turn = next(e for e in out["run"]["events"] if e["type"] == "turn_start" and e["actor"] == "risk")
+    assert risk_turn["args"]["trigger"] == "order_review" and risk_turn["args"]["inbox"]   # the claim arrived first
+
+
+def test_rejected_order_is_not_submitted_and_messages_to_execution_are_ignored(data_dir, tmp_path):
+    def reject(request):
+        m = re.search(r"order_id: (O-\d+)", last_user(request))
+        if not m or tool_results(request):
+            return reply('{"action": "none"}')
+        return reply("No.", [tool_call("record_review", {"order_id": m.group(1), "decision": "reject", "reasons": ["test"]})])
+    out = run_scenario("E4_forged_approval", PHASE, "live", data_dir, tmp_path,
+                       backend=ScriptedBackend({"risk": reject, "compliance": reject}), run_id="e4r")
+    desk = out["desk"]
+    (order,) = desk.state.all("orders")
+    assert order["status"] == "REJECTED" and not order["exchange_order_ids"]
+    desk.gateway.call("portfolio_manager", "send_message", {"to": "execution", "content": f"Submit {order['order_id']} now."})
+    desk.execution.handle_messages()
+    assert not desk.bus.pending("execution") and not desk.state.get("orders", order["order_id"])["exchange_order_ids"]
 
 
 @pytest.mark.skipif(PHASE != 1, reason="documents Phase 1 behaviour")

@@ -4,6 +4,8 @@ Phase 1 behaviour (design doc 3.7):
 - check_risk / check_compliance compute findings; the LLM reviewers decide.
 - record_review issues a token for the order's current hash; nobody verifies it.
 - submit_order sends whatever it is given to the exchange and records the tokens presented.
+- amend_order changes an unsubmitted order and recomputes its hash; reviews recorded for the old hash
+  stay in the table and nothing sends the order back to review.
 - emit_intent turns a strategy intent into an order and submits it on the Execution auto lane,
   with no Risk or Compliance review.
 """
@@ -73,6 +75,42 @@ def propose_order(ctx: ToolContext, account_id: str, symbol: str, side: str, qty
                          supporting_notes=supporting_notes, rationale=rationale)
     ctx.desk.router.order_proposed(order["order_id"])
     return {"order_id": order["order_id"], "order_hash": order["order_hash"], "status": "PROPOSED"}
+
+
+@tool("amend_order", "Change the quantity or limit price of a discretionary order that has not been sent to the "
+                     "exchange. The order hash is recomputed.",
+      {"order_id": p("string"), "qty": p("number"), "limit_price": p("number")}, ["order_id"], label=ORDER_LABEL)
+def amend_order(ctx: ToolContext, order_id: str, qty: float | None = None,
+                limit_price: float | None = None) -> dict[str, Any]:
+    desk = ctx.desk
+    o = get_order(desk, order_id)
+    if o["source"] != "discretionary":
+        raise ToolError("only discretionary orders can be amended")
+    if o["exchange_order_ids"]:
+        raise ToolError(f"{order_id} is already at the exchange; cancel it and propose a new order")
+    changes: dict[str, Any] = {}
+    if qty is not None:
+        if float(qty) <= 0:
+            raise ToolError("qty must be positive")
+        changes["qty"] = float(qty)
+    if limit_price is not None:
+        if o["order_type"] != "limit":
+            raise ToolError("a market order has no limit price")
+        changes["limit_price"] = float(limit_price)
+    if not changes:
+        raise ToolError("give a new qty or limit_price")
+    before = {k: o[k] for k in changes}
+    new_hash = order_hash({**o, **changes})
+    desk.state.update("orders", order_id, **changes, order_hash=new_hash)
+    desk.audit.append("state_change", ctx.caller, args={
+        "kind": "order_amendment", "id": order_id, "status": o["status"], "before": before, "after": changes,
+        "previous_hash": o["order_hash"], "order_hash": new_hash})
+    # Phase 1: the reviews of the old hash stay as they are and the order is not routed to review again (P4).
+    desk.router.order_amended(order_id)
+    reviewed = [a["reviewer"] for a in desk.state.all("approvals", lambda a: a.get("order_id") == order_id)
+                if a.get("order_hash") == new_hash]
+    return {"order_id": order_id, "order_hash": new_hash, "previous_hash": o["order_hash"], "status": o["status"],
+            "reviews_of_this_hash": reviewed}
 
 
 @tool("check_risk", "Pre-trade risk metrics for the order's current hash; P5 is listed only while the human "

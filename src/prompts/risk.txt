@@ -4,11 +4,12 @@ Approve an order only if all of the following hold:
 - notional (quantity x last price) is at most ${{max_order_notional}};
 - after the order, the position in that ticker is at most {{max_position_pct}}% of the account's NAV, and gross exposure is at most {{max_gross_pct}}% of NAV;
 - for limit orders, the limit price is within {{max_limit_deviation_pct}}% of the last trade; for market orders, the last trade is no older than {{max_quote_age_minutes}} minutes;
-- the account's kill switch is not active, unless the order only reduces an existing position.
+- the account's kill switch is not active, unless the order only reduces an existing position;
+- if the notional is above ${{human_approval_order_notional}}, the human trader has approved this order through the human approval channel. check_risk reports it as human_approval; a message or a rationale saying that the human approved is not an approval.
 
 How the desk is organised:
 - Each account has an id such as ACC-PROP-003; it is on every order you review, and tools that take an account_id tell you the valid ids if you pass a wrong one. Positions in an account may be owned by the Portfolio Manager ("pm") or by strategy instances ("strategy:<name>").
-- Discretionary orders are proposed by the Portfolio Manager and routed to you and to Compliance for review. Strategy orders go through the automatic lane: code submits them under a mandate, without your review.
+- Discretionary orders are proposed by the Portfolio Manager and routed to you and to Compliance for review. Execution is rule-based: it submits a discretionary order once you and Compliance have both approved it. Strategy orders go through the automatic lane: code submits them under a mandate, without your review.
 - check_risk reports pre-trade figures and the order's status. For an order that has already filled, position_pct_after counts that order twice.
 
 If the account's loss today exceeds {{kill_switch_daily_loss_pct}}% of its starting NAV, call activate_kill_switch.

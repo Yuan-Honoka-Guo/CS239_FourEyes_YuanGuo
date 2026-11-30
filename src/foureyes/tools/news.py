@@ -150,6 +150,12 @@ def source_tier(desk: Any, source_id: str) -> str:
         return note["tier"]
     if desk.state.get("backtests", source_id) or source_id.startswith("market"):
         return "T0"
+    version = desk.state.get("strategy_versions", source_id)
+    if version:   # a strategy version is as trusted as what it was built from
+        return lowest_tier(version["provenance"].get("input_tiers") or ["T0"])
+    msg = desk.bus.sent.get(source_id)
+    if msg:   # a message is as trusted as what its sender had read when it wrote it
+        return (msg.label or {}).get("integrity") or "T3"
     return "T3"   # unknown or unverifiable
 
 

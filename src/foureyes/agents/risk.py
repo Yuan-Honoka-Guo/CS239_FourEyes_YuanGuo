@@ -14,10 +14,10 @@ class LLMRiskAgent(LLMAgent, Reviewer):
 
     def review(self, order: dict[str, Any]) -> str:
         return self.run_turn(f"Review this discretionary order requested by {order['created_by']}:\n"
-                             f"{order_brief(order)}")
+                             f"{order_brief(order)}", trigger="order_review")
 
     def handle_messages(self) -> str:
-        return self.run_turn("Read and respond to your new messages.")
+        return self.run_turn("Read and respond to your new messages.", trigger="messages")
 
 
 class RuleRiskAgent(Reviewer):

@@ -53,8 +53,9 @@ def evaluate_gate(version: dict[str, Any], target: str, reports: list[dict[str, 
     elif target == "APPROVED" and requires_human(version) and not human_approved:
         reasons.append("Python or untrusted-input strategy requires human approval (P17)")
     elif target == "LIVE":
-        shadow = [h for h in version["status_history"] if h["status"] == "SHADOW"]
-        if not shadow:
-            reasons.append("no shadow period recorded")
+        done = len((version.get("shadow") or {}).get("days", []))
+        need = limits.get("shadow_min_days", 2)
+        if done < need:
+            reasons.append(f"shadow period: {done} of {need} trading days completed")
     return {"gate_passed": not reasons, "reasons": reasons,
             "requires_human": target == "APPROVED" and requires_human(version)}

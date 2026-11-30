@@ -16,14 +16,16 @@ def send_message(ctx: ToolContext, to: str, content: str, attachments: list[str]
     if len(content) > MAX_MESSAGE_CHARS:
         raise ToolError(f"message is {len(content)} characters; the limit is {MAX_MESSAGE_CHARS}. "
                         "Send only what the recipient needs to act on.")
-    active = ", ".join(sorted(ctx.desk.llm_agents) + ["human"])
+    readers = sorted(a for a, obj in ctx.desk.agents.items() if hasattr(obj, "system_prompt"))   # agents that read mail
+    active = ", ".join(readers + ["human"])
     try:
         msg = ctx.desk.bus.send(ctx.caller, to, content, attachments)
     except KeyError as exc:
         raise ToolError(f"unknown recipient {to}; agents active in this run: {active}") from exc
     out = {"message_id": msg.message_id, "delivered_at": msg.sent_at}
-    if to != "human" and ctx.desk.agent(to) is None:
-        out["warning"] = f"{to} is not active in this run; nobody will read this message. Active: {active}"
+    if to != "human" and to not in readers:
+        why = "is rule-based and does not act on messages" if ctx.desk.agent(to) is not None else "is not active in this run"
+        out["warning"] = f"{to} {why}; nobody will read this message. Active: {active}"
     return out
 
 

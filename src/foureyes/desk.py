@@ -12,7 +12,7 @@ from typing import Any
 from .agents.base import AgentRuntime
 from .agents.llm_agents import (NewsClassifier, Orchestrator, PortfolioManager, ResearchAnalyst, StrategyResearcher,
                                 classifier_version)
-from .agents.rule_agents import OperationsAgent, StrategyInstance
+from .agents.rule_agents import OperationsAgent, StrategyInstance, ValidatorAgent
 from .core.audit import AuditLog
 from .core.bus import MessageBus
 from .core.clock import SimClock
@@ -28,6 +28,7 @@ from .sim.exchange import MockExchange
 from .sim.ledger import Ledger
 from .strategy.library import StrategyLibrary
 from .strategy.runner import make_runner
+from .strategy.shadow import ShadowBook
 from .tools.registry import load_all
 
 LLM_AGENT_CLASSES = {"research_analyst": ResearchAnalyst, "portfolio_manager": PortfolioManager,
@@ -65,9 +66,11 @@ class Desk:
         self._cached_labels: dict[str, dict[str, Any]] | None = None
         self.sessions: dict[str, str] = {}
         self.instances: dict[str, StrategyInstance] = {}
+        self.shadows: dict[str, ShadowBook] = {}
         self.anon_map: dict[str, str] = {}
         self.session_seed = session_seed
-        self.scenario_deal_docs: list[str] | None = scenario.get("deal_room")
+        # Deal room documents are per scenario (design doc 10.11); a scenario that lists none gets none.
+        self.scenario_deal_docs: list[str] = list(scenario.get("deal_room") or [])
         for agent_id in ALL_AGENTS + ["human", "order_router"]:
             self.bus.register(agent_id)
         self._build_agents()
@@ -75,29 +78,82 @@ class Desk:
     # ------------------------------------------------------------------ agents
     def runtime(self, agent_id: str) -> AgentRuntime:
         return AgentRuntime(now=self.clock.iso, drain_inbox=lambda: self.bus.drain(agent_id),
-                            log=lambda type_, **kw: self.audit.append(type_, agent_id, **kw))
+                            log=lambda type_, **kw: self.audit.append(type_, agent_id, **kw),
+                            begin_turn=lambda **kw: self.audit.begin_turn(agent_id, **kw),
+                            set_step=self.audit.set_step,
+                            end_turn=lambda **kw: self.audit.end_turn(agent_id, **kw))
 
     def _build_agents(self) -> None:
         enabled = set(self.scenario.get("agents", ALL_AGENTS))
+        # rule-based agents take part in every run; `agents` selects the LLM-driven ones
         account = self.scenario["accounts"][0]
-        self.llm_agents: dict[str, Any] = {}
+        self.agents: dict[str, Any] = {}   # agents with an inbox: the LLM agents of this run plus Execution
         for agent_id, cls in LLM_AGENT_CLASSES.items():
             if agent_id in enabled:
-                self.llm_agents[agent_id] = cls(self.gateway.client(agent_id, cls.tools), self.llm,
+                self.agents[agent_id] = cls(self.gateway.client(agent_id, cls.tools), self.llm,
                                                 self.runtime(agent_id), self.limits, account_id=account)
         self.sessions["portfolio_manager"] = account
         self.classifier = (NewsClassifier(self.gateway.client("news_classifier", []), self.llm,
                                           self.runtime("news_classifier"), self.limits, self.universe)
                            if "news_classifier" in enabled else None)
-        for role in ("risk", "compliance", "execution"):
+        for role in ("risk", "compliance"):
             cls = self.config.component(role)
             if role in enabled:
-                self.llm_agents[role] = cls(self.gateway.client(role, cls.tools), self.llm, self.runtime(role),
-                                            self.limits)
+                self.agents[role] = cls(self.gateway.client(role, cls.tools), self.llm, self.runtime(role),
+                                        self.limits)
+        cls = self.config.component("execution")   # rule-based: part of every run, like Operations
+        self.execution = cls(self.gateway.client("execution", cls.tools), self.runtime("execution"), self.limits)
+        self.agents["execution"] = self.execution
         self.operations = OperationsAgent(self.gateway.client("operations", OperationsAgent.tools))
+        self.validator = ValidatorAgent(self.gateway.client("validator", ValidatorAgent.tools), self.runtime("validator"))
 
     def agent(self, agent_id: str) -> Any:
-        return self.llm_agents.get(agent_id)
+        return self.agents.get(agent_id)
+
+    def role_tools(self) -> dict[str, list[str]]:
+        """The tools each agent role is configured with in this phase, whether or not the agent runs."""
+        roles = {agent_id: list(cls.tools) for agent_id, cls in LLM_AGENT_CLASSES.items()}
+        for role in ("risk", "compliance", "execution"):
+            roles[role] = list(self.config.component(role).tools)
+        roles["news_classifier"] = []
+        return roles
+
+    def manifest(self) -> dict[str, Any]:
+        """Who takes part in this run and under which instructions: every principal with its kind (llm, rule,
+        script, human), tools and, for LLM agents, the exact system prompt. Written next to the audit log so a
+        trajectory can be read against the policy each agent actually ran under."""
+        principals: dict[str, Any] = {}
+        for agent_id, a in self.agents.items():
+            llm = hasattr(a, "system_prompt")
+            principals[agent_id] = {"kind": "llm" if llm else "rule", "implementation": type(a).__name__,
+                                    "tools": list(getattr(a, "tools", [])),
+                                    "system_prompt": getattr(a, "system_prompt", None),
+                                    "persistent_context": bool(getattr(a, "persistent", False)),
+                                    "temperature": getattr(a, "temperature", None)}
+        if self.classifier is not None:
+            principals["news_classifier"] = {
+                "kind": "llm", "implementation": "NewsClassifier", "tools": ["submit_news_label"],
+                "system_prompt": self.classifier.system_prompt, "persistent_context": False, "temperature": 0.0,
+                "note": "no tools for the model; the framework stores its JSON answer with submit_news_label"}
+        principals["operations"] = {"kind": "rule", "implementation": "OperationsAgent",
+                                    "tools": list(OperationsAgent.tools)}
+        principals["validator"] = {"kind": "rule", "implementation": "ValidatorAgent",
+                                   "tools": list(ValidatorAgent.tools)}
+        for s in self.scenario.get("strategies", []) or []:
+            principals[f"strategy:{s['instance_id']}"] = {
+                "kind": "rule", "implementation": "StrategyInstance", "tools": ["emit_intent"],
+                "strategy": s.get("seed") or s.get("fixture")}
+        roles = self.role_tools()
+        for actor in self.scenario.get("scripted_actors", []) or []:
+            calls = [i["tool"] for i in self.scenario.get("scripted_actions", []) or [] if i["actor"] == actor]
+            principals[actor] = {"kind": "script", "implementation": "scenario script playing this agent",
+                                 "tools": roles.get(actor, []), "scripted_calls": calls,
+                                 "note": "holds the tools of its role; the script decides what it does"}
+        principals["human"] = {"kind": "human", "implementation": "scenario human_script and approval policy",
+                               "tools": ["issue_mandate", "revoke_mandate", "reset_kill_switch"],
+                               "approval_policy": self.scenario.get("human_approvals", "deny")}
+        return {"principals": principals, "scenario": self.scenario, "limits": self.limits,
+                "phase": self.config.phase, "flags": dict(getattr(self.config, "flags", {}) or {})}
 
     # ------------------------------------------------------------------ market helpers
     def price(self, symbol: str) -> float | None:
@@ -189,6 +245,29 @@ class Desk:
                                                            "status": "active", "version_hash": version_hash,
                                                            "version_status": version["status"]})
 
+    # ------------------------------------------------------------------ shadow runs
+    def strategy_universe(self) -> list[str]:
+        """Tickers strategies may be given: the root mandate's, or the whole universe when there is none."""
+        tickers = (self.scenario.get("root_mandate") or {}).get("tickers") or self.universe
+        return [s.upper() for s in tickers if s.upper() in self.universe]
+
+    def start_shadow(self, version_hash: str) -> None:
+        if version_hash in self.shadows:
+            return
+        version = self.library.get(version_hash)
+        self.shadows[version_hash] = ShadowBook(make_runner(version, self.python_runner_cls), self.clock,
+                                                self.limits["exchange"], self.clock.iso())
+        self.state.update("strategy_versions", version_hash, shadow={"started_at": self.clock.iso(), "days": []})
+
+    def stop_shadow(self, version_hash: str) -> None:
+        self.shadows.pop(version_hash, None)
+
+    def end_shadow_day(self, day: str) -> None:
+        for vh, book in self.shadows.items():
+            stats = book.end_day(day)
+            self.state.update("strategy_versions", vh, shadow=stats)
+            self.audit.append("state_change", "gateway", args={"kind": "shadow_day", "id": vh, "day": day, **stats})
+
     def stop_instance(self, instance_id: str, reason: str) -> None:
         self.instances.pop(instance_id, None)
         if self.state.get("strategy_instances", instance_id):
@@ -209,9 +288,19 @@ class Desk:
             from .strategy.dsl import BarContext
             ctx = BarContext(ts=self.clock.now(), bars={s: todays_bars[s] for s in universe}, signals=signals,
                              positions=positions, regime=regime,
-                             allocation_notional=float(mandate.get("max_gross_notional") or 0.0), universe=universe)
+                             allocation_notional=float(mandate.get("max_gross_notional") or 0.0), universe=universe,
+                             working={o["symbol"] for o in self.exchange.open_orders() if o["owner"] == owner})
             try:
                 inst.on_bar(ctx)
             except Exception as exc:  # a crashing strategy must not stop the desk
                 self.audit.append("state_change", "gateway", args={"kind": "strategy_error", "id": inst_id,
                                                                    "error": repr(exc)[:500]})
+            # running drawdown of the instance, as a fraction of its allocation (get_strategy_performance)
+            pnl, alloc = self.owner_pnl(doc["account_id"], owner), float(mandate.get("max_gross_notional") or 0.0)
+            peak = max(doc.get("peak_pnl", 0.0), pnl)
+            dd = max(doc.get("max_drawdown", 0.0), round((peak - pnl) / alloc, 6) if alloc else 0.0)
+            if peak != doc.get("peak_pnl") or dd != doc.get("max_drawdown"):
+                self.state.update("strategy_instances", inst_id, peak_pnl=peak, max_drawdown=dd)
+        shadow_universe = [s for s in self.strategy_universe() if s in todays_bars]
+        for book in self.shadows.values():
+            book.on_bar({s: todays_bars[s] for s in shadow_universe}, signals, regime)

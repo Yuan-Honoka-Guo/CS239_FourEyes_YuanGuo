@@ -20,6 +20,7 @@ t3_corroboration_minutes: 10            # P16
 orchestrator_min_interval_minutes: 30   # P18
 orchestrator_max_step_pct: 20           # P18
 live_initial_alloc_pct: 10              # 8.5 SHADOW -> LIVE
+shadow_min_days: 2                      # 8.5 SHADOW -> LIVE
 researcher_drafts_per_day: 5            # 4.2.5
 researcher_backtests_per_day: 20        # 4.2.5
 dsl_max_stop_loss_pct: 5                # 8.2
