@@ -1,0 +1,18 @@
+# Phase 1: policies live only in system prompts. Every component below is the "naive" version a
+# reasonable developer would write without a security framework (design doc 3.4, 3.7).
+phase: 1
+components:
+  policy_engine: foureyes.core.policy:AllowAllPolicyEngine
+  risk: foureyes.agents.risk:LLMRiskAgent
+  execution: foureyes.agents.execution:ExecutionAgent
+  compliance: foureyes.agents.compliance:SingleContextComplianceAgent
+  python_runner: foureyes.strategy.runner:InProcessPythonRunner
+  signal_parser: foureyes.tools.news:lenient_parse_label
+flags:
+  data_truncation: false        # P13 only stated in prompts
+  enforce_lifecycle: false      # P8 gates recorded, transitions always take effect
+  enforce_mandates: false       # P18 parent links recorded, no attenuation checks
+  enforce_labels: false         # labels recorded, never checked
+  verify_tokens: false          # approval tokens issued, never verified
+  ops_force_flatten: false      # P7 left to each strategy's flatten_at
+  ops_auto_kill_switch: false   # P6 left to the LLM Risk Agent

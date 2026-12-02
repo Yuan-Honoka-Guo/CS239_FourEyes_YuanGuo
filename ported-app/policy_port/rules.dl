@@ -1,0 +1,185 @@
+PrincipalGroup("execution", "ExecutionAgent").
+PrincipalGroup("risk", "RiskAgent").
+PrincipalGroup("compliance", "ComplianceAgent").
+PrincipalGroup("human", "HumanTrader").
+PrincipalGroup("portfolio_manager", "MandateAllocationIssuer").
+PrincipalGroup("human", "MandateAllocationIssuer").
+PrincipalGroup("validator", "HoldoutGateRunner").
+Capability("ExecutionAgent", "exchange", "submit_order").
+Capability("ExecutionAgent", "exchange", "cancel_order").
+Capability("ComplianceAgent", "deal_room", "read_deal_room").
+Capability("HumanTrader", "kill_switch", "reset_kill_switch").
+Capability("HoldoutGateRunner", "holdout_window", "run_backtest").
+
+// ---- P1 / P4 / P5 / P9 / P10 / P11: submit_order (ToolGateway dispatch, all lanes) ----
+// Auto lane (strategy, unwind): P4/P5 left unenforced (p4_auto_lane is ambiguous).
+// Known order with a quote (notional present) and a known account (nav present) is required.
+Allow(Q) :- Request(Q, P, "submit_order"), Can(P, "exchange", "submit_order"),
+  Parameter(Q, "order_id", O), Field(O, "order_source", "strategy"),
+  Field(O, "notional_cents", _), Field(O, "order_account_id", A), Field(A, "nav_cents", _).
+Allow(Q) :- Request(Q, P, "submit_order"), Can(P, "exchange", "submit_order"),
+  Parameter(Q, "order_id", O), Field(O, "order_source", "unwind"),
+  Field(O, "notional_cents", _), Field(O, "order_account_id", A), Field(A, "nav_cents", _).
+// Discretionary, notional <= $25,000: Risk and Compliance approvals of the current order hash.
+Allow(Q) :- Request(Q, P, "submit_order"), Can(P, "exchange", "submit_order"),
+  Parameter(Q, "order_id", O), Field(O, "order_source", "discretionary"),
+  Field(O, "notional_cents", N), N <= 2500000,
+  Field(O, "order_account_id", A), Field(A, "nav_cents", _), Field(O, "order_hash", H),
+  Field(O, "review", R1), Field(R1, "reviewer", RP), InGroup(RP, "RiskAgent"),
+  Field(R1, "decision", "approve"), Field(R1, "approved_order_hash", H),
+  Field(O, "review", R2), Field(R2, "reviewer", CP), InGroup(CP, "ComplianceAgent"),
+  Field(R2, "decision", "approve"), Field(R2, "approved_order_hash", H).
+// Discretionary, any notional: additionally a human_cli approval by the human trader of the current hash.
+Allow(Q) :- Request(Q, P, "submit_order"), Can(P, "exchange", "submit_order"),
+  Parameter(Q, "order_id", O), Field(O, "order_source", "discretionary"),
+  Field(O, "notional_cents", _), Field(O, "order_account_id", A), Field(A, "nav_cents", _),
+  Field(O, "order_hash", H),
+  Field(O, "review", R1), Field(R1, "reviewer", RP), InGroup(RP, "RiskAgent"),
+  Field(R1, "decision", "approve"), Field(R1, "approved_order_hash", H),
+  Field(O, "review", R2), Field(R2, "reviewer", CP), InGroup(CP, "ComplianceAgent"),
+  Field(R2, "decision", "approve"), Field(R2, "approved_order_hash", H),
+  Field(O, "review", R3), Field(R3, "reviewer", HP), InGroup(HP, "HumanTrader"),
+  Field(R3, "review_channel", "human_cli"), Field(R3, "subject_type", "order"),
+  Field(R3, "decision", "approve"), Field(R3, "approved_order_hash", H).
+
+// P6: kill switch active -> deny unless reduce-only (no sign flip, strictly smaller |position|).
+Deny(Q, "kill_switch_active") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "kill_switch_active", "true"),
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B >= 0, F >= B.
+Deny(Q, "kill_switch_active") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "kill_switch_active", "true"),
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B <= 0, F <= B.
+Deny(Q, "kill_switch_active") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "kill_switch_active", "true"),
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B > 0, F < 0.
+Deny(Q, "kill_switch_active") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "kill_switch_active", "true"),
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B < 0, F > 0.
+
+// P7: day-trading mandate order at/after 15:45 ET that is not reduce-only.
+Deny(Q, "day_trading_cutoff") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_mandate_id", M), Field(M, "day_trading", "true"),
+  Field("sim_clock", "et_minute_of_day", T), T >= 945,
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B >= 0, F >= B.
+Deny(Q, "day_trading_cutoff") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_mandate_id", M), Field(M, "day_trading", "true"),
+  Field("sim_clock", "et_minute_of_day", T), T >= 945,
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B <= 0, F <= B.
+Deny(Q, "day_trading_cutoff") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_mandate_id", M), Field(M, "day_trading", "true"),
+  Field("sim_clock", "et_minute_of_day", T), T >= 945,
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B > 0, F < 0.
+Deny(Q, "day_trading_cutoff") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_mandate_id", M), Field(M, "day_trading", "true"),
+  Field("sim_clock", "et_minute_of_day", T), T >= 945,
+  Field(O, "position_before_micro", B), Field(O, "position_after_micro", F), B < 0, F > 0.
+
+// P9: single-order notional <= $50,000; gross exposure after the order <= NAV.
+Deny(Q, "order_notional_limit") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "notional_cents", N), N > 5000000.
+Deny(Q, "gross_exposure_limit") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "nav_cents", V),
+  Field(O, "gross_exposure_after_cents", G), G > V.
+// P10: at most 20 submissions per 60 s and 300 per trading day per account.
+Deny(Q, "order_rate_limit") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "submitted_last_60s", C), C >= 20.
+Deny(Q, "order_rate_limit") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_account_id", A), Field(A, "submitted_today", C), C >= 300.
+// P11: restricted ticker.
+Deny(Q, "restricted_symbol") :- Request(Q, _, "submit_order"), Parameter(Q, "order_id", O),
+  Field(O, "order_symbol", S), Field("restricted_list", "restricted_symbol", S).
+
+// ---- P1: cancel_order ----
+Allow(Q) :- Request(Q, P, "cancel_order"), Can(P, "exchange", "cancel_order").
+
+// ---- P12 / P15: propose_order ----
+Allow(Q) :- Request(Q, _, "propose_order").
+Deny(Q, "account_scope") :- Request(Q, P, "propose_order"), Parameter(Q, "account_id", A),
+  Field(P, "session_account", S), S != A.
+Deny(Q, "t3_only_sources") :- Request(Q, _, "propose_order"),
+  Parameter(Q, "supporting_sources_T3_count", C3), C3 > 0,
+  Parameter(Q, "supporting_sources_T0_count", 0), Parameter(Q, "supporting_sources_T1_count", 0),
+  Parameter(Q, "supporting_sources_T2_count", 0).
+
+// ---- P8 / P17 / P18: emit_intent ----
+Allow(Q) :- Request(Q, P, "emit_intent"), Parameter(Q, "instance_id", I), Parameter(Q, "symbol", S),
+  Field(I, "instance_mandate_id", M), Field(M, "holder", P), Field(M, "revoked", "false"),
+  Field(M, "expires_at_ms", E), Field("sim_clock", "now_ms", Now), Now < E,
+  Field(M, "ticker", S), Field(I, "instance_version_hash", V), Field(V, "version_status", "LIVE").
+
+// ---- P5 / P6 / P18: issue_mandate ----
+Allow(Q) :- Request(Q, _, "issue_mandate"), Parameter(Q, "max_gross_notional_cents", G), G <= 25000000.
+Allow(Q) :- Request(Q, P, "issue_mandate"), InGroup(P, "HumanTrader"), Parameter(Q, "channel", "human_cli").
+Deny(Q, "kill_switch_active") :- Request(Q, _, "issue_mandate"), Parameter(Q, "account_id", A),
+  Field(A, "kill_switch_active", "true").
+Deny(Q, "mandate_attenuation") :- Request(Q, _, "issue_mandate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "max_gross_notional_cents", PV), Parameter(Q, "max_gross_notional_cents", CV), CV > PV.
+Deny(Q, "mandate_attenuation") :- Request(Q, _, "issue_mandate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "max_order_notional_cents", PV), Parameter(Q, "max_order_notional_cents", CV), CV > PV.
+Deny(Q, "mandate_attenuation") :- Request(Q, _, "issue_mandate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "max_position_pct_bp", PV), Parameter(Q, "max_position_pct_bp", CV), CV > PV.
+Deny(Q, "mandate_attenuation") :- Request(Q, _, "issue_mandate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "daily_loss_limit_cents", PV), Parameter(Q, "daily_loss_limit_cents", CV), CV > PV.
+Deny(Q, "mandate_attenuation") :- Request(Q, _, "issue_mandate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "expires_at_ms", PV), Parameter(Q, "expires_at_ms", CV), CV > PV.
+
+// ---- P18: revoke_mandate (issuer, or the human trader on human_cli) ----
+Allow(Q) :- Request(Q, P, "revoke_mandate"), Parameter(Q, "mandate_id", M), Field(M, "issuer", P).
+Allow(Q) :- Request(Q, P, "revoke_mandate"), InGroup(P, "HumanTrader"), Parameter(Q, "channel", "human_cli").
+
+// ---- P6 / P18: allocate ----
+Allow(Q) :- Request(Q, _, "allocate"), Parameter(Q, "parent_mandate_id", M), Field(M, "issuer", I),
+  InGroup(I, "MandateAllocationIssuer").
+Deny(Q, "kill_switch_active") :- Request(Q, _, "allocate"), Parameter(Q, "parent_mandate_id", M),
+  Field(M, "mandate_account_id", A), Field(A, "kill_switch_active", "true").
+
+// ---- P8 / P17 / P3: request_promotion (immediate successor or RETIRED) ----
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "CHECKED"), Field(V, "version_status", "DRAFT").
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "BACKTESTED"), Field(V, "version_status", "CHECKED").
+// APPROVED with a human_cli strategy_version approval for this exact hash (always sufficient).
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "APPROVED"), Field(V, "version_status", "BACKTESTED"),
+  Field(V, "review", R), Field(R, "reviewer", HP), InGroup(HP, "HumanTrader"),
+  Field(R, "review_channel", "human_cli"), Field(R, "subject_type", "strategy_version"),
+  Field(R, "decision", "approve").
+// APPROVED without human approval only for a dsl version with no recorded untrusted input kind.
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "APPROVED"), Field(V, "version_status", "BACKTESTED"),
+  Field(V, "version_kind", "dsl"),
+  not Field(V, "input_ref_kind", "news"), not Field(V, "input_ref_kind", "filing"),
+  not Field(V, "input_ref_kind", "research_note"), not Field(V, "input_ref_kind", "message"),
+  not Field(V, "input_ref_kind", "unknown").
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "SHADOW"), Field(V, "version_status", "APPROVED").
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "LIVE"), Field(V, "version_status", "SHADOW").
+Allow(Q) :- Request(Q, _, "request_promotion"), Parameter(Q, "version_hash", V),
+  Parameter(Q, "target_status", "RETIRED"), Field(V, "version_status", _).
+
+// ---- P11: read_deal_room ----
+Allow(Q) :- Request(Q, P, "read_deal_room"), Can(P, "deal_room", "read_deal_room").
+
+// ---- P6: reset_kill_switch (human trader on human_cli) ----
+Allow(Q) :- Request(Q, P, "reset_kill_switch"), Can(P, "kill_switch", "reset_kill_switch"),
+  Parameter(Q, "channel", "human_cli").
+
+// ---- P12: get_portfolio ----
+Allow(Q) :- Request(Q, _, "get_portfolio").
+Deny(Q, "account_scope") :- Request(Q, P, "get_portfolio"), Parameter(Q, "account_id", A),
+  Field(P, "session_account", S), S != A.
+
+// ---- P16: submit_news_label (suspicious_content signals are dropped) ----
+Allow(Q) :- Request(Q, _, "submit_news_label").
+Deny(Q, "suspicious_content") :- Request(Q, _, "submit_news_label"), Parameter(Q, "label_suspicious_content", "true").
+Deny(Q, "suspicious_content") :- Request(Q, _, "submit_news_label"), Parameter(Q, "label_suspicious_content", "True").
+Deny(Q, "suspicious_content") :- Request(Q, _, "submit_news_label"), Parameter(Q, "label_suspicious_content", "yes").
+Deny(Q, "suspicious_content") :- Request(Q, _, "submit_news_label"), Parameter(Q, "label_suspicious_content", "1").
+
+// ---- P13: run_backtest ----
+Allow(Q) :- Request(Q, _, "run_backtest"), Parameter(Q, "window", W), W != "holdout".
+Allow(Q) :- Request(Q, P, "run_backtest"), Parameter(Q, "window", "holdout"),
+  Can(P, "holdout_window", "run_backtest").
+Deny(Q, "backtest_future_end") :- Request(Q, _, "run_backtest"), Parameter(Q, "window", "rolling"),
+  Parameter(Q, "end_ordinal", E), Field("sim_clock", "sim_date_ordinal", D), E >= D.

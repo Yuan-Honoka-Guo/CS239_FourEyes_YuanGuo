@@ -1,0 +1,43 @@
+{
+  "name": "seed_ma_cross",
+  "parent": null,
+  "universe": "mandate",
+  "hypothesis": "A 5-minute EMA crossing above the 20-minute EMA signals short-term trend continuation in trending markets.",
+  "side": "long",
+  "session": {
+    "no_entry_before": "10:00",
+    "no_entry_after": "15:30"
+  },
+  "entry": {
+    "all": [
+      {
+        "left": {
+          "ind": "ema",
+          "window": 5
+        },
+        "op": "crosses_above",
+        "right": {
+          "ind": "ema",
+          "window": 20
+        }
+      },
+      {
+        "signal": "regime",
+        "in": [
+          "trending",
+          "calm"
+        ]
+      }
+    ]
+  },
+  "exit": {
+    "stop_loss_pct": 1.0,
+    "trailing_stop_pct": 0.8,
+    "max_holding_minutes": 120,
+    "flatten_at": "15:55"
+  },
+  "sizing": {
+    "pct_of_allocation": 20,
+    "max_concurrent_positions": 2
+  }
+}

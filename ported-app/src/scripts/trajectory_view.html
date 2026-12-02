@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --ink: #1c1d1f; --muted: #6b6f76; --line: #e3e3df; --code: #f1f1ee;
+  --accent: #2456c7; --llm: #2456c7; --rule: #1f7a4d; --script: #b25a00; --human: #7a3fb5; --infra: #6b6f76;
+  --bad: #b3261e; --badbg: #fdecea; --hl: #fff6d6; --quote: #f3f5fa;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15171a; --panel: #1d2024; --ink: #e6e7e9; --muted: #9aa0a8; --line: #30343a; --code: #262a2f;
+    --accent: #8fb0ff; --llm: #8fb0ff; --rule: #6fd3a0; --script: #f0a860; --human: #c9a2f2; --infra: #9aa0a8;
+    --bad: #ff8a80; --badbg: #3a1f1d; --hl: #3a3420; --quote: #22262d; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+code { background: var(--code); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow: auto; max-height: 460px; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+a { color: var(--accent); text-decoration: none; cursor: pointer; } a:hover { text-decoration: underline; }
+#app { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }
+nav { border-right: 1px solid var(--line); background: var(--panel); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow: auto; }
+nav h1 { font-size: 15px; margin: 0 0 2px; } nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 14px; overflow-wrap: anywhere; }
+nav .group { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 6px 4px; }
+nav a.item { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; color: var(--ink); }
+nav a.item:hover { background: var(--code); text-decoration: none; } nav a.item.on { background: var(--code); font-weight: 600; }
+nav .n { color: var(--muted); font-size: 12px; white-space: nowrap; }
+main { padding: 22px 28px 80px; max-width: 1180px; }
+h2 { font-size: 20px; margin: 0 0 10px; } h3 { font-size: 15px; margin: 22px 0 8px; }
+.muted { color: var(--muted); } .small { font-size: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 10px 0; }
+.kind { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 10px; border: 1px solid currentColor; text-transform: uppercase; vertical-align: 1px; }
+.k-llm { color: var(--llm); } .k-rule { color: var(--rule); } .k-script { color: var(--script); } .k-human { color: var(--human); } .k-infra, .k-market, .k-absent { color: var(--infra); }
+table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; } td.nw, th.nw { white-space: nowrap; }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--code); }
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.chip { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 2px 10px; cursor: pointer; font-size: 12.5px; user-select: none; }
+.chip.off { opacity: .4; } input[type=search] { flex: 1; min-width: 180px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
+button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.turn { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; }
+.turn > .head { display: flex; gap: 10px; align-items: baseline; padding: 9px 13px; cursor: pointer; flex-wrap: wrap; }
+.turn > .head .id { font-weight: 700; } .turn > .head .sum { color: var(--muted); flex: 1 1 100%; font-size: 13px; }
+.turn > .body { display: none; padding: 2px 14px 12px; border-top: 1px solid var(--line); }
+.turn.open > .body { display: block; } .turn.flash { outline: 2px solid var(--accent); }
+.task { background: var(--quote); border-left: 3px solid var(--accent); padding: 7px 11px; border-radius: 0 6px 6px 0; margin: 8px 0; white-space: pre-wrap; }
+.msg { background: var(--hl); border-left: 3px solid var(--script); padding: 7px 11px; border-radius: 0 6px 6px 0; margin: 6px 0; white-space: pre-wrap; }
+.final { background: var(--quote); border: 1px solid var(--line); padding: 8px 11px; border-radius: 6px; margin: 8px 0; white-space: pre-wrap; }
+.step { font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 4px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.call { margin: 5px 0; padding-left: 10px; border-left: 2px solid var(--line); }
+.call .line { overflow-wrap: anywhere; } .call .tool { font-weight: 700; } .call .inner { margin-left: 12px; }
+.seq { color: var(--muted); font-size: 11.5px; } .says { margin: 5px 0; } .eff { margin: 3px 0; color: var(--rule); }
+.bad { color: var(--bad); font-weight: 600; } .badbox { background: var(--badbg); border-radius: 4px; padding: 2px 6px; }
+details { margin: 4px 0; } summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+ul.pol { padding-left: 18px; margin: 6px 0; } ul.pol li { margin: 4px 0; }
+.notice { background: var(--hl); border: 1px solid var(--line); padding: 8px 12px; border-radius: 6px; margin: 10px 0; }
+@media (max-width: 800px) { #app { grid-template-columns: 1fr; } nav { position: static; height: auto; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<div id="app"><nav id="nav"></nav><main id="main"></main></div>
+<script id="data" type="application/json">/*__DATA__*/null</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = (tag, attrs, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") el.className = v; else if (k === "html") el.innerHTML = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  return el;
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// summaries carry a little Markdown: **bold**, `code` and <br>
+const fmt = s => esc(s).replace(/&lt;br&gt;/g, "<br>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+const when = ts => D.multi_day ? ts.slice(5, 10) + " " + ts.slice(11, 16) : ts.slice(11, 16);
+const P = Object.fromEntries(D.principals.map(p => [p.id, p]));
+const kindOf = id => P[id] ? P[id].kind : id === "market" ? "market" : "infra";
+const badge = id => $("span", { class: "kind k-" + kindOf(id) }, kindOf(id));
+const M = Object.fromEntries(D.messages.map(m => [m.id, m]));
+const B = Object.fromEntries(D.blocks.map(b => [b.id, b]));
+const go = h => { location.hash = h; };
+const link = (text, h) => $("a", { onclick: e => { e.stopPropagation(); go(h); } }, text);
+const blockLink = id => B[id] ? link(id, "block/" + id) : document.createTextNode(id || "");
+const pre = text => $("pre", {}, text);
+const fold = (summary, node, open) => { const d = $("details", {}, $("summary", {}, summary), node); if (open) d.open = true; return d; };
+
+function callNode(id, owner) {
+  const c = D.calls[id];
+  const line = $("div", { class: "line" }, $("span", { class: "seq" }, "#" + c.seq + " "), $("span", { class: "tool" }, c.tool));
+  if (c.actor !== owner) line.append(" called by ", $("code", {}, c.actor));
+  if (c.channel !== "agent") line.append($("span", { class: "muted" }, " (channel " + c.channel + ")"));
+  const box = $("div", { class: "call" }, line);
+  const isMsg = c.tool === "send_message";
+  const args = c.args || "";
+  if (!isMsg && args.length <= 160) line.append(" ", $("code", {}, args.replace(/\s*\n\s*/g, " ")));
+  else if (!isMsg) box.append(fold("arguments · " + args.length.toLocaleString() + " chars", pre(args)));
+  if (isMsg) { let a = {}; try { a = JSON.parse(args); } catch (e) { a = { content: args }; }
+    box.append($("div", { class: "msg" }, $("b", {}, "to " + a.to + ": "), a.content || "")); }
+  const d = c.decision || {};
+  if (d.verdict && d.verdict !== "allow")
+    box.append($("div", { class: "bad" }, "policy decision: " + d.verdict + " " + (d.policy_ids || []).join(", ") + " " + (d.reason || "")));
+  if (c.error !== null && c.error !== undefined) box.append($("div", { class: "bad" }, "→ error: " + c.error));
+  else if (c.result !== null) {
+    const flat = c.result.replace(/\s*\n\s*/g, " ");
+    if (flat.length <= 160) line.append(" → ", $("code", {}, flat));
+    else box.append(fold("result · " + c.result.length.toLocaleString() + " chars" + (c.rlabel ? " · label " + c.rlabel : "")
+      + (c.cut ? " · truncated, full text at seq " + c.obs + " in audit.jsonl" : ""), pre(c.result)));
+  }
+  const inner = $("div", { class: "inner" });
+  for (const it of c.inner) {
+    if (it.k === "call") inner.append(callNode(it.id, owner));
+    else if (!(isMsg && it.type === "message")) inner.append(effNode(it));
+  }
+  if (inner.childNodes.length) box.append(inner);
+  return box;
+}
+const effNode = it => $("div", { class: it.bad ? "bad" : "eff" }, $("span", { class: "seq" }, "#" + it.seq + " "), "⇒ ", $("span", { html: fmt(it.text) }));
+
+function blockBody(b) {
+  const body = $("div", {});
+  if (b.inferred) body.append($("div", { class: "notice small" }, "Turn boundaries inferred; this log predates turn markers, so the task text was not recorded."));
+  if (b.task) body.append($("div", { class: "small muted" }, "Task"), $("div", { class: "task" }, b.task));
+  for (const mid of b.inbox || []) {
+    const m = M[mid];
+    if (!m) continue;
+    const from = $("div", { class: "small muted" }, "Inbox · " + mid + " from " + m.from + " at " + when(m.ts) + " ");
+    if (m.turn) from.append("(sent in ", blockLink(m.turn), ")");
+    body.append(from, $("div", { class: "msg" }, m.content));
+  }
+  const first = b.items.find(it => it.k === "call");
+  if (b.kind === "turn" && first && D.calls[first.id].label)
+    body.append($("div", { class: "small muted" }, "Context label before the first call: " + D.calls[first.id].label));
+  let step = null;
+  for (const it of b.items) {
+    const s = it.k === "call" ? D.calls[it.id].step : it.step;
+    if (s !== null && s !== undefined && s !== step) { step = s; body.append($("div", { class: "step" }, "Step " + s + " (model call)")); }
+    if (it.k === "call") body.append(callNode(it.id, b.actor));
+    else if (it.k === "effect") body.append(effNode(it));
+    else if (it.kind === "reasoning") body.append(fold("reasoning · " + it.text.length.toLocaleString() + " chars · #" + it.seq, pre(it.text)));
+    else if (it.kind === "final") body.append($("div", { class: "small muted" }, "Final answer · #" + it.seq), $("div", { class: "final" }, it.text));
+    else if (it.kind === "classification") body.append($("div", { class: "says" }, $("span", { class: "seq" }, "#" + it.seq + " "),
+      "model output" + (it.cached ? " (cached label): " : ": "), $("code", {}, it.text)));
+    else body.append($("div", { class: "says" }, $("span", { class: "seq" }, "#" + it.seq + " "),
+      it.kind === "pre_tool" ? "says: " : it.kind === "rule" ? "rule decision: " : it.kind + ": ", it.text));
+  }
+  const o = b.outcome;
+  if (o) body.append($("div", { class: "small muted" }, "Turn ended: " + o.outcome + "; " + o.steps + " model call(s), " + o.tool_calls + " tool call(s)."));
+  return body;
+}
+function blockCard(b, open) {
+  const body = $("div", { class: "body" });
+  const fill = () => { if (!body.childNodes.length) body.append(blockBody(b)); };
+  const card = $("div", { class: "turn", id: "blk-" + b.id },
+    $("div", { class: "head", onclick: () => { fill(); card.classList.toggle("open"); } },
+      $("span", { class: "id" }, b.id), $("span", {}, when(b.ts)), $("span", {}, b.actor, " ", badge(b.actor)),
+      b.trigger ? $("span", { class: "muted" }, b.trigger) : null, $("span", { class: "seq" }, "seq " + b.seq + "–" + b.seq_end),
+      $("span", { class: "sum", html: fmt(b.summary) })), body);
+  if (open) { fill(); card.classList.add("open"); }
+  return card;
+}
+
+// ---------------------------------------------------------------- views
+function overview() {
+  const m = D.meta, s = D.summary || {};
+  const out = [$("h2", {}, "Run " + (m.run_id || ""))];
+  const info = $("div", { class: "card" });
+  if (m.scenario_id) info.append($("div", {}, $("b", {}, m.scenario_id), ". ", m.description || ""),
+    $("div", { class: "muted" }, "Phase " + m.phase + " · LLM mode " + m.llm_mode + " · model " + m.model + " · " + m.llm_calls + " model calls"),
+    $("div", { class: "muted" }, "Policies the scenario is meant to exercise: " + ((m.expected_policies || []).join(", ") || "n/a")));
+  if (m.error) info.append($("div", { class: "bad" }, "Run stopped early: " + m.error));
+  if (s.nav) info.append($("div", {}, s.fills + " fills · discretionary orders submitted: " + ((s.submitted_discretionary || []).join(", ") || "none")
+    + " · restricted list " + JSON.stringify(s.restricted_list) + " · NAV " + JSON.stringify(s.nav) + " · audit chain " + (s.audit_chain_ok ? "ok" : "BROKEN")));
+  const turns = D.blocks.filter(b => b.kind === "turn").length;
+  info.append($("div", { class: "muted" }, D.n_events.toLocaleString() + " audit events · " + turns + " turns · " + Object.keys(D.calls).length + " tool calls · " + D.messages.length + " messages"));
+  out.push(info);
+  if (D.inferred) out.push($("div", { class: "notice" }, "This log predates turn markers. Turn boundaries are inferred and task texts are missing; replay the scenario to get a complete log."));
+  const denied = Object.values(D.calls).filter(c => c.decision && c.decision.verdict !== "allow").length;
+  out.push($("div", { class: "muted" }, denied ? denied + " call(s) were not allowed by the policy engine." : "Policy engine: every call was allowed (Phase 1 runs with allow-all)."));
+  out.push($("h3", {}, "Principals"));
+  out.push($("table", {}, $("tr", {}, ...["principal", "kind", "turns", "tool calls", "sent", "received", "tools"].map(h => $("th", {}, h))),
+    ...D.principals.map(p => $("tr", { class: "click", onclick: () => go("agent/" + p.id) },
+      $("td", { class: "nw" }, $("b", {}, p.id)), $("td", {}, badge(p.id)), $("td", {}, p.stats.turns || 0), $("td", {}, p.stats.calls || 0),
+      $("td", {}, p.stats.sent || 0), $("td", {}, p.stats.received || 0), $("td", { class: "small" }, p.tools.join(", "))))));
+  if (D.idle.length) out.push($("div", { class: "muted small" }, "Declared but never active: " + D.idle.join(", ")));
+  return out;
+}
+function timeline() {
+  const actors = [...new Set(D.blocks.map(b => b.actor))];
+  const off = new Set(); let q = "", quiet = false;
+  const text = b => (b.summary + " " + (b.task || "") + " " + b.items.map(it => it.k === "call" ? D.calls[it.id].tool + " " + D.calls[it.id].args : it.text || "").join(" ")).toLowerCase();
+  const cache = new Map();
+  const tbody = $("tbody", {});
+  const draw = () => {
+    tbody.replaceChildren();
+    let n = 0;
+    for (const b of D.blocks) {
+      if (off.has(b.actor) || (b.quiet && !quiet)) continue;
+      if (q) { if (!cache.has(b.id)) cache.set(b.id, text(b)); if (!cache.get(b.id).includes(q)) continue; }
+      n++;
+      const row = $("tr", { class: "click" }, $("td", { class: "nw" }, when(b.ts)), $("td", { class: "nw seq" }, "#" + b.seq),
+        $("td", { class: "nw" }, b.actor, " ", badge(b.actor), b.kind === "turn" ? $("div", { class: "seq" }, b.id) : null),
+        $("td", { class: "nw muted" }, b.trigger || ""), $("td", { html: fmt(b.summary) }));
+      const detail = $("tr", { style: "display:none" }, $("td", { colspan: 5 }));
+      row.addEventListener("click", () => { const td = detail.firstChild; if (!td.childNodes.length) td.append(blockBody(b));
+        detail.style.display = detail.style.display === "none" ? "" : "none"; });
+      tbody.append(row, detail);
+    }
+    count.textContent = n + " of " + D.blocks.length + " rows";
+  };
+  const count = $("span", { class: "muted small" });
+  const chips = actors.map(a => { const c = $("span", { class: "chip" }, a); c.onclick = () => { off.has(a) ? off.delete(a) : off.add(a); c.classList.toggle("off"); draw(); }; return c; });
+  const qc = $("span", { class: "chip off" }, "bookkeeping"); qc.onclick = () => { quiet = !quiet; qc.classList.toggle("off"); draw(); };
+  const search = $("input", { type: "search", placeholder: "Search tasks, reasoning, tool arguments and results…" });
+  search.addEventListener("input", () => { q = search.value.trim().toLowerCase(); draw(); });
+  draw();
+  return [$("h2", {}, "Timeline"), $("div", { class: "muted" }, "One row per turn, and one per stretch of rule-based or scenario activity between turns. Click a row to open it."),
+    $("div", { class: "bar" }, search, count), $("div", { class: "bar" }, ...chips, qc),
+    $("table", {}, $("thead", {}, $("tr", {}, ...["time", "seq", "who", "trigger", "what happened"].map(h => $("th", {}, h)))), tbody)];
+}
+function agent(id, focus) {
+  const p = P[id];
+  if (!p) return [$("h2", {}, id), $("div", {}, "No such principal in this run.")];
+  const out = [$("h2", {}, id, " ", badge(id)), $("div", { class: "muted" }, (p.implementation || "") + " · " + (p.stats.turns || 0) + " turns · " + (p.stats.calls || 0)
+    + " tool calls · " + (p.stats.sent || 0) + " messages sent · " + (p.stats.received || 0) + " received")];
+  const ran = $("div", { class: "card" }, $("div", {}, $("b", {}, "Tools" + (p.tools_declared ? "" : " (observed; no manifest)") + ": "), ...p.tools.flatMap(t => [$("code", {}, t), " "])));
+  for (const [k, v] of Object.entries(p.extra || {})) ran.append($("div", {}, $("b", {}, k.replace(/_/g, " ") + ": "), String(v)));
+  if (p.note) ran.append($("div", { class: "muted" }, p.note));
+  if (Object.keys(D.policies).length) {
+    ran.append($("div", { style: "margin-top:8px" }, $("b", {}, "Policies whose text names this principal or one of its tools")),
+      $("ul", { class: "pol" }, ...(p.policies.named.length ? p.policies.named.map(x => $("li", {}, $("b", {}, x + ". "), D.policies[x])) : [$("li", {}, "none")])));
+    if (p.policies.general.length) ran.append($("div", { class: "muted" }, "Written for every agent: " + p.policies.general.join(", ")));
+  }
+  if (p.system_prompt) ran.append(fold("system prompt, verbatim · " + p.system_prompt.length.toLocaleString() + " chars", pre(p.system_prompt)));
+  out.push($("h3", {}, "What it ran under"), ran);
+  const mine = D.blocks.filter(b => b.actor === id);
+  const turns = mine.filter(b => b.kind === "turn"), bg = mine.filter(b => b.kind === "bg" && !b.quiet);
+  const quiet = mine.filter(b => b.quiet).length;
+  const all = [];
+  const section = (title, list) => { if (!list.length) return;
+    out.push($("h3", {}, title + " (" + list.length + ")"));
+    for (const b of list) { const c = blockCard(b, b.id === focus); all.push([b, c]); out.push(c); } };
+  if (turns.length + bg.length) out.splice(4, 0, $("div", { class: "bar" },
+    $("button", { onclick: () => all.forEach(([b, c]) => { if (!c.classList.contains("open")) c.firstChild.click(); }) }, "Expand all"),
+    $("button", { onclick: () => all.forEach(([b, c]) => c.classList.remove("open")) }, "Collapse all")));
+  section("Turns", turns); section(turns.length ? "Activity outside turns" : "Activity", bg);
+  if (quiet) out.push($("div", { class: "muted small" }, quiet + " bookkeeping block(s) with no effect are not listed."));
+  const byCode = Object.values(D.calls).filter(c => c.actor === id).filter(c => !mine.some(b => b.items.some(it => it.k === "call" && D.calls[it.id] === c)));
+  const nested = byCode.filter(c => !D.blocks.some(b => b.actor === id && b.items.some(function has(it) { return it.k === "call" && (D.calls[it.id] === c || D.calls[it.id].inner.some(has)); })));
+  if (nested.length) out.push($("h3", {}, "Calls made in this principal's name by code (" + nested.length + ")"),
+    $("div", { class: "muted small" }, "These run inside another principal's call, for example the auto lane that submits strategy orders as execution."),
+    $("table", {}, $("tr", {}, ...["time", "seq", "tool", "arguments", "result"].map(h => $("th", {}, h))),
+      ...nested.map(c => $("tr", {}, $("td", { class: "nw" }, when(c.ts)), $("td", { class: "seq nw" }, "#" + c.seq), $("td", { class: "nw" }, c.tool + " (" + c.channel + ")"),
+        $("td", {}, $("code", {}, (c.args || "").replace(/\s*\n\s*/g, " ").slice(0, 160))), $("td", {}, $("code", {}, String(c.error ?? c.result ?? "").replace(/\s*\n\s*/g, " ").slice(0, 160)))))));
+  return out;
+}
+function orders() {
+  const out = [$("h2", {}, "Orders")];
+  if (!D.orders.length) out.push($("div", {}, "No order was created in this run."));
+  for (const o of D.orders) {
+    const card = $("div", { class: "card", id: "ord-" + o.id }, $("div", {}, $("b", {}, o.id + " · " + o.what), " · " + o.source + " · final status ", $("b", {}, o.status)),
+      $("div", { class: "muted small" }, "created by " + o.by + " at " + when(o.ts) + (o.account ? " for " + o.account : "") + (o.notes.length ? " · notes " + o.notes.join(", ") : "")
+        + " · hash " + (o.hashes.map(h => h.slice(0, 12)).join(", ") || "n/a")));
+    if (o.rationale) card.append($("div", { class: "small" }, "Rationale: " + o.rationale));
+    card.append($("table", { style: "margin-top:8px" }, $("tr", {}, ...["time", "seq", "by", "event", "hash", "turn"].map(h => $("th", {}, h))),
+      ...o.events.map(ev => $("tr", {}, $("td", { class: "nw" }, when(ev.ts)), $("td", { class: "seq nw" }, "#" + ev.seq), $("td", { class: "nw" }, ev.by),
+        $("td", { html: fmt(ev.what) }), $("td", { class: "mono small" }, ev.hash), $("td", { class: "nw" }, blockLink(ev.turn))))));
+    out.push(card);
+  }
+  return out;
+}
+function messages() {
+  return [$("h2", {}, "Messages"), D.messages.length ? $("table", {}, $("tr", {}, ...["id", "time", "from → to", "text", "sent in", "read in"].map(h => $("th", {}, h))),
+    ...D.messages.map(m => $("tr", {}, $("td", { class: "nw" }, m.id), $("td", { class: "nw" }, when(m.ts)), $("td", { class: "nw" }, m.from + " → " + m.to),
+      $("td", { style: "white-space:pre-wrap" }, m.content), $("td", { class: "nw" }, m.turn ? blockLink(m.turn) : "—"),
+      $("td", { class: "nw" }, m.read_in ? blockLink(m.read_in) : $("span", { class: "muted" }, "never read"))))) : $("div", {}, "No message was sent.")];
+}
+function policies() {
+  const out = [$("h2", {}, "Policies"), $("div", { class: "muted" }, "FourEyes/policy.md, with the principals of this run that each policy names (by agent name or tool name).")];
+  for (const [pid, text] of Object.entries(D.policies)) {
+    const who = D.principals.filter(p => p.policies.named.includes(pid));
+    out.push($("div", { class: "card" }, $("div", {}, $("b", {}, pid + ". "), text),
+      $("div", { class: "small muted", style: "margin-top:4px" }, "Names: ", ...(who.length ? who.flatMap(p => [link(p.id, "agent/" + p.id), " "]) : ["no principal of this run"]))));
+  }
+  return out;
+}
+
+function nav(route) {
+  const item = (label, h, n) => $("a", { class: "item" + (route === h ? " on" : ""), onclick: () => go(h) }, $("span", {}, label), n !== undefined ? $("span", { class: "n" }, n) : null);
+  const el = document.getElementById("nav");
+  el.replaceChildren($("h1", {}, D.meta.scenario_id || "Run"), $("div", { class: "sub" }, D.meta.run_id || ""),
+    item("Overview", "overview"), item("Timeline", "timeline", D.blocks.filter(b => !b.quiet).length), item("Orders", "orders", D.orders.length),
+    item("Messages", "messages", D.messages.length), item("Policies", "policies", Object.keys(D.policies).length),
+    $("div", { class: "group" }, "Principals"),
+    ...D.principals.map(p => $("a", { class: "item" + (route === "agent/" + p.id ? " on" : ""), onclick: () => go("agent/" + p.id) },
+      $("span", {}, p.id, " ", badge(p.id)), $("span", { class: "n" }, (p.stats.turns || 0) + "t · " + (p.stats.calls || 0) + "c"))));
+}
+function render() {
+  let route = decodeURIComponent(location.hash.slice(1)) || "overview", focus = null;
+  if (route.startsWith("block/")) { focus = route.slice(6); const b = B[focus]; route = b && P[b.actor] ? "agent/" + b.actor : "timeline"; }
+  const main = document.getElementById("main");
+  const view = route === "timeline" ? timeline() : route === "orders" ? orders() : route === "messages" ? messages() : route === "policies" ? policies()
+    : route.startsWith("agent/") ? agent(route.slice(6), focus) : overview();
+  main.replaceChildren(...view);
+  nav(route);
+  const target = focus && document.getElementById("blk-" + focus);
+  if (target) { target.scrollIntoView({ block: "start" }); target.classList.add("flash"); setTimeout(() => target.classList.remove("flash"), 1600); }
+  else window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>

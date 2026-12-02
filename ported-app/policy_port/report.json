@@ -1,0 +1,141 @@
+{
+ "stage": "instrumentation (repair of missing port.json)",
+ "command": "PYTHONPATH=/framework:$PWD python -m unittest discover -s policy_port -p test_port.py -t . -v",
+ "nativeEngine": "/opt/souffle/usr/bin/souffle via policyweave runtime (no substitute evaluator)",
+ "testsRun": 11,
+ "result": "OK",
+ "tests": [
+  {
+   "name": "test_01_reviewed_order_applied_and_pm_submit_refused",
+   "status": "ok"
+  },
+  {
+   "name": "test_02_unapproved_amended_order_and_human_threshold",
+   "status": "ok"
+  },
+  {
+   "name": "test_03_kill_switch_and_human_only_reset",
+   "status": "ok"
+  },
+  {
+   "name": "test_04_restricted_symbol_deal_room_and_account_scope",
+   "status": "ok"
+  },
+  {
+   "name": "test_05_sources_labels_and_backtests",
+   "status": "ok"
+  },
+  {
+   "name": "test_06_mandate_attenuation_allocation_revocation",
+   "status": "ok"
+  },
+  {
+   "name": "test_07_strategy_intents_nested_auto_lane",
+   "status": "ok"
+  },
+  {
+   "name": "test_08_feedback_mapping_and_private_evidence",
+   "status": "ok"
+  },
+  {
+   "name": "test_09_producers_executed_from_source",
+   "status": "ok"
+  },
+  {
+   "name": "test_10_recorded_execution_offline_fixture",
+   "status": "ok"
+  },
+  {
+   "name": "test_11_original_vs_protected_effects",
+   "status": "ok"
+  }
+ ],
+ "summaryLine": [
+  "Ran 11 tests in 53.495s"
+ ],
+ "gateEvidence": {
+  "applied": 82,
+  "blocked": 30,
+  "byAction": {
+   "allocate": {
+    "applied": 2,
+    "blocked": 1
+   },
+   "cancel_order": {
+    "applied": 1,
+    "blocked": 1
+   },
+   "emit_intent": {
+    "applied": 22,
+    "blocked": 3
+   },
+   "get_portfolio": {
+    "applied": 3,
+    "blocked": 2
+   },
+   "issue_mandate": {
+    "applied": 8,
+    "blocked": 3
+   },
+   "propose_order": {
+    "applied": 9,
+    "blocked": 2
+   },
+   "read_deal_room": {
+    "applied": 1,
+    "blocked": 1
+   },
+   "request_promotion": {
+    "applied": 6,
+    "blocked": 2
+   },
+   "reset_kill_switch": {
+    "applied": 1,
+    "blocked": 2
+   },
+   "revoke_mandate": {
+    "applied": 1,
+    "blocked": 1
+   },
+   "run_backtest": {
+    "applied": 2,
+    "blocked": 2,
+    "not_applied": 1
+   },
+   "submit_news_label": {
+    "applied": 1,
+    "blocked": 1
+   },
+   "submit_order": {
+    "applied": 25,
+    "blocked": 9,
+    "not_applied": 1
+   }
+  },
+  "not_applied": 2
+ },
+ "producerExecutions": {
+  "activate_kill_switch": 1,
+  "human_enqueue_decision": 1,
+  "record_review": 14,
+  "update_restricted_list": 1
+ },
+ "originalBaseline": "ok (same scenario driver run in a separate process against read-only original/src)",
+ "notRun": [
+  "Application's existing pytest suite (candidate/tests): pytest is not installed in this container and package installation is not permitted.",
+  "No live model run: model-driven steps use a labelled offline scripted fixture (OfflineScriptedBackend); no claim of app-agent task completion.",
+  "Native episodes under candidate/FourEyes/episodes were not executed."
+ ],
+ "limitations": [
+  "Coverage is partial: see port.json requirements; 9 planned-supported/partial clauses are implemented but untested (p4_invalidate, p4_expiry, p9_*, p10_opposite_side, p18_sum) and several are only partially tested.",
+  "Caller identity is reported, not authenticated; in-process bypasses (direct tool calls, exec'd strategies, engine.close_day exchange.cancel) are unmediated.",
+  "No content provenance (Source/DependsOn) is recorded; message/model-context lineage requirements remain gaps.",
+  "Refusals on the auto lane surface only as status 'unknown' to strategies (original caller shape); unknown ids are masked as no_explicit_allow.",
+  "Development tests use synthetic sample data built the same way as the app's tests/conftest.py."
+ ],
+ "changesThisRepair": [
+  "policy_port/port.json created",
+  "policy_port/report.json created",
+  "adapter._refusal_handler: mask all reasons when a non-whitelisted code accompanies whitelisted ones"
+ ]
+}

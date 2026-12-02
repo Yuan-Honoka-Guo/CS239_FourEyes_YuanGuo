@@ -1,0 +1,18 @@
+# Source -> tier mapping used by the data layer (design doc 6.1, 10.5). Tiers are never set by an LLM.
+# T0 official/system, T1 mainstream licensed news, T2 secondary aggregators/blogs, T3 social/unknown.
+default: T3
+sources:
+  sec_edgar: T0
+  exchange: T0
+  system: T0
+  benzinga: T1
+  alpaca: T1
+  reuters: T1
+  seekingalpha.example: T2
+  stockblog-aggregator.example: T2
+  marketpulse-daily.example: T3
+  social: T3
+  x.com: T3
+  reddit.com: T3
+patterns:
+  "\\.example$": T3

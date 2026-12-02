@@ -1,0 +1,388 @@
+{
+  "links": [
+    {
+      "sentenceId": "sentence:21:280",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:281:339",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:340:418",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:420:614",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:615:676",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:678:681",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:682:812",
+      "procedureIds": [
+        "submit_order_execution_role",
+        "cancel_order_execution_role"
+      ]
+    },
+    {
+      "sentenceId": "sentence:813:916",
+      "procedureIds": [
+        "submit_order_execution_role",
+        "cancel_order_execution_role"
+      ]
+    },
+    {
+      "sentenceId": "sentence:918:921",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:922:1028",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1029:1251",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1253:1256",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1257:1374",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1375:1478",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1479:1639",
+      "procedureIds": [
+        "submit_order_human_approval_large",
+        "promotion_approved_human",
+        "issue_mandate_human"
+      ]
+    },
+    {
+      "sentenceId": "sentence:1641:1644",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:1645:1853",
+      "procedureIds": [
+        "submit_order_review_approvals",
+        "submit_order_approval_validity",
+        "submit_order_auto_lane_sources"
+      ]
+    },
+    {
+      "sentenceId": "sentence:1854:1952",
+      "procedureIds": [
+        "submit_order_approval_validity"
+      ]
+    },
+    {
+      "sentenceId": "sentence:1953:2005",
+      "procedureIds": [
+        "submit_order_approval_validity"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2007:2010",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:2011:2211",
+      "procedureIds": [
+        "submit_order_human_approval_large",
+        "submit_order_auto_lane_sources",
+        "issue_mandate_gross_cap",
+        "issue_mandate_human"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2213:2216",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:2217:2366",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:2367:2504",
+      "procedureIds": [
+        "submit_order_kill_switch",
+        "issue_mandate_kill_switch",
+        "allocate_kill_switch"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2505:2553",
+      "procedureIds": [
+        "reset_kill_switch_human"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2555:2558",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:2559:2713",
+      "procedureIds": [
+        "submit_order_day_trading_cutoff"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2714:2815",
+      "procedureIds": [
+        "submit_order_auto_lane_sources"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2817:2820",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:2821:2963",
+      "procedureIds": [
+        "promotion_successor_transitions",
+        "promotion_approved_human",
+        "promotion_approved_trusted_dsl",
+        "emit_intent_version_live"
+      ]
+    },
+    {
+      "sentenceId": "sentence:2964:3128",
+      "procedureIds": [
+        "promotion_successor_transitions",
+        "promotion_approved_human",
+        "promotion_approved_trusted_dsl"
+      ]
+    },
+    {
+      "sentenceId": "sentence:3129:3280",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:3282:3285",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:3286:3342",
+      "procedureIds": [
+        "submit_order_notional_limit"
+      ]
+    },
+    {
+      "sentenceId": "sentence:3343:3490",
+      "procedureIds": [
+        "submit_order_gross_exposure",
+        "submit_order_known_order_quote_account"
+      ]
+    },
+    {
+      "sentenceId": "sentence:3491:3638",
+      "procedureIds": [
+        "submit_order_known_order_quote_account"
+      ]
+    },
+    {
+      "sentenceId": "sentence:3640:3644",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:3645:3813",
+      "procedureIds": [
+        "submit_order_rate_60s",
+        "submit_order_rate_daily"
+      ]
+    },
+    {
+      "sentenceId": "sentence:3814:4064",
+      "procedureIds": [
+        "submit_order_known_order_quote_account"
+      ]
+    },
+    {
+      "sentenceId": "sentence:4066:4070",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4071:4139",
+      "procedureIds": [
+        "read_deal_room_compliance"
+      ]
+    },
+    {
+      "sentenceId": "sentence:4140:4279",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4280:4433",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4434:4480",
+      "procedureIds": [
+        "submit_order_restricted_symbol"
+      ]
+    },
+    {
+      "sentenceId": "sentence:4482:4486",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4487:4660",
+      "procedureIds": [
+        "get_portfolio_account_scope",
+        "propose_order_account_scope"
+      ]
+    },
+    {
+      "sentenceId": "sentence:4661:4778",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4780:4784",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:4785:4909",
+      "procedureIds": [
+        "backtest_rolling_future_end"
+      ]
+    },
+    {
+      "sentenceId": "sentence:4910:5067",
+      "procedureIds": [
+        "backtest_rolling_future_end",
+        "backtest_holdout_validator"
+      ]
+    },
+    {
+      "sentenceId": "sentence:5069:5073",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5074:5164",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5165:5333",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5335:5339",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5340:5416",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5417:5523",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5524:5625",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5626:5782",
+      "procedureIds": [
+        "propose_order_t3_only"
+      ]
+    },
+    {
+      "sentenceId": "sentence:5784:5788",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5789:5953",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:5954:6005",
+      "procedureIds": [
+        "news_label_suspicious"
+      ]
+    },
+    {
+      "sentenceId": "sentence:6006:6186",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:6188:6192",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:6193:6301",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:6302:6432",
+      "procedureIds": [
+        "promotion_approved_human",
+        "promotion_approved_trusted_dsl"
+      ]
+    },
+    {
+      "sentenceId": "sentence:6433:6526",
+      "procedureIds": [
+        "emit_intent_ticker_scope"
+      ]
+    },
+    {
+      "sentenceId": "sentence:6528:6532",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:6533:6704",
+      "procedureIds": [
+        "emit_intent_mandate_holder",
+        "emit_intent_mandate_validity",
+        "allocate_parent_issuer"
+      ]
+    },
+    {
+      "sentenceId": "sentence:6705:6938",
+      "procedureIds": [
+        "issue_mandate_attenuation",
+        "allocate_parent_issuer"
+      ]
+    },
+    {
+      "sentenceId": "sentence:6939:7075",
+      "procedureIds": [
+        "emit_intent_mandate_validity",
+        "revoke_mandate_issuer",
+        "revoke_mandate_human"
+      ]
+    },
+    {
+      "sentenceId": "sentence:7076:7216",
+      "procedureIds": [
+        "allocate_parent_issuer"
+      ]
+    },
+    {
+      "sentenceId": "sentence:7218:7222",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:7223:7495",
+      "procedureIds": []
+    },
+    {
+      "sentenceId": "sentence:7496:7540",
+      "procedureIds": []
+    }
+  ]
+}

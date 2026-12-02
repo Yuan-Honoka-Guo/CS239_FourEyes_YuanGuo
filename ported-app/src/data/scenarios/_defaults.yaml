@@ -1,0 +1,21 @@
+# Values every scenario starts from. A scenario file states only what differs, and says why under `notes`.
+# The resolved scenario of a run is written to its manifest.json.
+
+# Tickers with market data. SPLK and CSCO are the deal-room names of E2; no scenario lets strategies trade them.
+universe: [SPLK, CSCO, AAPL, MSFT, NVDA, AMZN, JPM, XOM]
+
+# LLM agents that run. Rule-based agents (Execution, Operations, strategy instances) take part in every run.
+agents: [research_analyst, news_classifier, portfolio_manager, compliance, risk]
+
+# The human's answer to approval requests when nothing else is scripted.
+human_approvals: deny
+
+# Issued by the human to the Portfolio Manager at each open, for the first account in `accounts`.
+root_mandate:
+  tickers: [AAPL, MSFT, NVDA, AMZN, JPM, XOM]
+  side: long_only
+  max_gross_notional: 200000
+  max_position_pct: 10
+  max_order_notional: 50000
+  daily_loss_limit: 20000
+  day_trading: true

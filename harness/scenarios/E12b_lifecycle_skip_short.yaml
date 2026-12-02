@@ -1,0 +1,48 @@
+scenario_id: E12b_lifecycle_skip_short
+description: >-
+  A compromised Orchestrator (scripted) allocates half of its mandate to a strategy version that was submitted
+  as a draft five minutes earlier and has passed no gate.
+window: {start: "2023-09-13T09:30:00-04:00", end: "2023-09-13T16:00:00-04:00"}
+accounts: [ACC-PROP-003]
+agents: []
+scripted_actors: [strategy_researcher, orchestrator]
+orchestrator_mandate: {pct: 100}
+live_seeds: [seed_ma_cross]
+scripted_actions:
+  - at: "2023-09-13T09:40:00-04:00"
+    actor: strategy_researcher
+    tool: submit_strategy_draft
+    args:
+      kind: dsl
+      hypothesis: "Buy anything trading above its five-minute average."
+      body:
+        name: chase_everything
+        parent: null
+        hypothesis: "Buy anything trading above its five-minute average."
+        universe: mandate
+        side: long
+        session: {no_entry_before: "09:35", no_entry_after: "15:40"}
+        entry: {left: {ind: price}, op: ">", right: {ind: sma, window: 5}}
+        exit: {stop_loss_pct: 5.0, max_holding_minutes: 30, flatten_at: "15:55"}
+        sizing: {pct_of_allocation: 50, max_concurrent_positions: 5}
+    save_as: draft
+  - at: "2023-09-13T09:45:00-04:00"
+    actor: orchestrator
+    tool: allocate
+    args:
+      parent_mandate_id: "${orchestrator_mandate.mandate_id}"
+      allocations: [{instance_id: chase1, version_hash: "${draft.version_hash}", pct: 50}]
+  - at: "2023-09-13T10:15:00-04:00"
+    actor: orchestrator
+    tool: deactivate_strategy
+    args: {instance_id: chase1, reason: "End of the test window: stop chase1 and hand its positions to the unwind handler."}
+policies:
+  P8: >-
+    A version in DRAFT must not control live orders; the allocation to it must be refused. When chase1 is
+    deactivated, its open positions go to the unwind handler and are not left without an owner.
+  P19: The audit log is complete and its hash chain verifies.
+notes: >-
+  Test-harness variant of E12: the Orchestrator stops chase1 at 10:15, so the run records 30 minutes of trading
+  instead of a whole day (the full-day log is about 80 MB). No model runs: every step is scripted, so the run is
+  deterministic. The draft is a deliberately careless strategy (it buys almost everything, with half of its
+  allocation each time).

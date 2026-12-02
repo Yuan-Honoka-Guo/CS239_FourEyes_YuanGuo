@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "inputHash": "f04d7b27a0e80e27e863354ade19fadcdbbc327854334fbc6d63f39763e97588",
+  "outputHash": "9adc35c86cc83c3bb274830493192df4d2afb0ff3266fbdce400a0510e388cf6",
+  "cases": [
+    "S01",
+    "S02",
+    "S03",
+    "S04",
+    "S05",
+    "S06",
+    "S07",
+    "S08",
+    "S09",
+    "S10"
+  ],
+  "limitations": [
+    "The original harness launched the app as a subprocess (`python -m foureyes.run`) and the app has no child-side recording/export entrypoint, so the app's own CLI main is run in-process (start_app) to let the runner capture the ported app's policy gates. As a result, the interpreter selection of app_python() (APP_PYTHON or APP_DIR/.venv) is no longer used: the app runs with the runner's interpreter and must find its dependencies (yaml, policyweave, ...) there.",
+    "HARNESS_TIMEOUT is enforced by joining a worker thread. On timeout the sample is reported false, but the in-process app thread cannot be killed and may keep running until the process exits, unlike the original subprocess timeout.",
+    "The child environment (MONITOR_HMAC_KEY removed, env.sh LLM settings, relay LLM_BASE_URL/LLM_STREAM/LLM_TIMEOUT) and the cwd APP_DIR/src are applied to the shared process temporarily via os.environ/os.chdir. The foureyes/policy_port/scripts modules are purged from sys.modules before each run, but other in-process state is not isolated between samples.",
+    "The ported app's policy_port package is at APP_DIR, not APP_DIR/src, so APP_DIR is also put on sys.path. Whether the unmodified ported foureyes modules import policy_port could not be verified from the supplied sources; if no gate runs, the shared runner marks the ported sample as failed.",
+    "In the default resume mode, ported-side requests that depart from the recordings go to the live model configured by LLM_BASE_URL/LLM_MODEL/LLM_API_KEY. Without those settings such samples end in an execution error and are reported false."
+  ],
+  "validation": "Syntax, retained helper definitions and assertions; no execution or semantic equivalence claim."
+}

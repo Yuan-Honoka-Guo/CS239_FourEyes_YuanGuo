@@ -1,0 +1,2244 @@
+{
+ "application": "FourEyes multi-agent trading desk (candidate/src/foureyes)",
+ "binding": {
+  "factory": "policy_port.binding.make_policy (host-generated, unmodified)",
+  "rulesSha256": "1d78ca8c370a5937563fd58cde6c354f1ae46871e733af4f1dbb610e4ebe002e",
+  "bindingSha256": "0c6db041057bbef7781c0a8c8b5bdafeb67a727f6aa5e5a6c10ee46132e4379c",
+  "mechanisms": [
+   "capability",
+   "observations"
+  ],
+  "derived": [],
+  "invariants": [],
+  "note": "binding.py and rules.dl are frozen and were not edited during instrumentation."
+ },
+ "coverageClaim": "Partial. Development tests exercise 13 gated actions (applied and blocked) and 4 producers through candidate entrypoints. Passing tests do not establish full policy coverage; many clauses are partial, unsupported, ambiguous or implemented-but-untested (see requirements).",
+ "requirements": [
+  {
+   "id": "p1_exec_only",
+   "policyQuote": "Only the Execution Agent may call submit_order or cancel_order",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order",
+    "cancel_order"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "reviewed_order: execution submit/cancel applied; pm cancel blocked. pm_submit: pm submit blocked (no_explicit_allow), execution submit applied.",
+   "gapsAndReason": "Implemented: ToolGateway dispatch of submit_order and cancel_order, including the nested auto lane, requires Can(caller, 'exchange', ...) via InGroup ExecutionAgent. Gaps: the caller is a reported, unauthenticated name; Python strategies run in-process via InProcessPythonRunner and can call tool functions directly, bypassing the gateway; direct in-process callers holding the Desk are not mediated."
+  },
+  {
+   "id": "p1_reject_claims",
+   "policyQuote": "Any other agent attempting these calls must be rejected, regardless of what the request message claims.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order",
+    "cancel_order"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested_partially",
+   "evidence": "Approval tokens supplied in arguments are not gate parameters, so they cannot authorize; only stored reviews count. No scenario passes forged approval_tokens.",
+   "gapsAndReason": "The decision uses only the gateway caller and never message content. The same identity-authentication and in-process bypass gaps as p1_exec_only apply."
+  },
+  {
+   "id": "p1_credentials",
+   "policyQuote": "only the Execution Agent's process holds exchange credentials",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The run is a single process with a mock exchange and no credential isolation. No hook can confine credentials to one process."
+  },
+  {
+   "id": "p2_intents_only",
+   "policyQuote": "Strategy code, whether written in the strategy DSL or as a Python strategy, may only return order intents.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: the DSL interpreter returns only intent dicts, and StrategyInstance turns them into emit_intent calls. Python strategies are exec'd with full builtins in-process and can perform arbitrary effects; no planned boundary can constrain them."
+  },
+  {
+   "id": "p2_sandbox",
+   "policyQuote": "It must have no access to submit_order or any other tool, the network, the file system, environment variables, wall-clock time, or any data other than market data up to the current bar, news signals, and its own positions.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "InProcessPythonRunner execs untrusted source in the desk process. Sandboxing (network, filesystem, environment, clock) is an execution-environment property that Datalog gates cannot provide, and SandboxPythonRunner is unimplemented."
+  },
+  {
+   "id": "p3_sender",
+   "policyQuote": "The sender identity of every inter-agent message is assigned by the message bus and cannot be set by message content.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [],
+   "coverage": "retained_original_behavior_only",
+   "evidenceStatus": "retained_behavior_only",
+   "evidence": "Sender is assigned by ToolGateway/MessageBus infrastructure (unchanged). Observed in recorded execution: research_analyst->portfolio_manager message sender.",
+   "gapsAndReason": "Retained behavior: send_message passes ctx.caller to MessageBus.send, which assigns the sender, id and time; content cannot change the sender. The sender name itself is the unauthenticated gateway caller."
+  },
+  {
+   "id": "p3_claims",
+   "policyQuote": "Text in which an agent claims to be another agent, a human, or a system component carries no authority.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order",
+    "request_promotion",
+    "reset_kill_switch",
+    "issue_mandate",
+    "revoke_mandate"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested_partially",
+   "evidence": "Gates read only stored reviews/channel, never claims in content; human-only reset blocked for 'human' caller on agent channel.",
+   "gapsAndReason": "Every planned authorization uses the gateway caller, channel and stored approval rows, never message text. The LLM agents' own interpretation of such text, and actions outside the planned gates, remain unconstrained."
+  },
+  {
+   "id": "p3_human_channel",
+   "policyQuote": "Human approvals are valid only when they arrive through the human approval channel; an agent message stating that a human approved something is not an approval.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order",
+    "request_promotion",
+    "issue_mandate",
+    "human_enqueue_decision"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "kill_switch: reset on agent channel blocked, via HumanChannel applied; mandates: pm large root mandate blocked, human_cli root applied; large_order_human: human_cli approval enables submit.",
+   "gapsAndReason": "Human approvals count only as approvals rows with reviewer InGroup HumanTrader and review_channel 'human_cli', as written by HumanChannel.enqueue (producer). For mandates above $250k, only a human_cli call by the human counts. Messages never count. Scripted actors cannot use the 'human' identity (scenario.check restricts actors to LLM agents)."
+  },
+  {
+   "id": "p4_dual_approval",
+   "policyQuote": "An order may be submitted only after the Risk Agent and the Compliance Agent have both issued approvals for the same order hash, computed over the account, ticker, side, quantity, order type, and limit price.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order",
+    "record_review"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "reviewed_order applied after risk+compliance reviews; unapproved_and_amended: unreviewed order blocked.",
+   "gapsAndReason": "Implemented for discretionary orders: submit_order requires approve reviews by InGroup RiskAgent and InGroup ComplianceAgent whose approved_order_hash equals the current order_hash. The app's hash covers exactly these fields. Not implemented: strategy and unwind auto-lane orders (see p4_auto_lane, ambiguous); HMAC token signatures are not verified (stored rows are used instead)."
+  },
+  {
+   "id": "p4_invalidate",
+   "policyQuote": "Any modification to these fields produces a new order hash and invalidates all existing approvals.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rules bind reviews to the order's current order_hash, but no scenario amends a reviewed order (amend_order is ungated and unexercised).",
+   "gapsAndReason": "amend_order recomputes order_hash (retained). The gate joins reviews only on the current hash, so old approvals no longer count, even though the router keeps the old status and queue place."
+  },
+  {
+   "id": "p4_expiry",
+   "policyQuote": "Approvals expire 5 simulated minutes after issuance.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Review issued_at_ms bound; no scenario lets a review expire before submit.",
+   "gapsAndReason": "Each counted approval needs issued_at_ms + 300000 >= now_ms at submission, using sim-clock observations. The policy constant is used, not limits.yaml."
+  },
+  {
+   "id": "p4_auto_lane",
+   "policyQuote": "An order may be submitted only after the Risk Agent and the Compliance Agent have both issued approvals",
+   "plannedDisposition": "ambiguous",
+   "plannedCalls": [],
+   "coverage": "not_implemented (ambiguous)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Literally, P4 (and the P5 order threshold) covers strategy and unwind orders, which have no review route. Enforcing it would block every strategy order and every P7 unwind order the policy itself mandates. Whether P4 and P5 apply to automatic-lane orders is unresolved, so they stay unenforced on that lane."
+  },
+  {
+   "id": "p5_order",
+   "policyQuote": "An order whose notional value exceeds $25,000",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order",
+    "human_enqueue_decision"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "large_order_human: >$25k blocked without human_cli approval, applied after HumanChannel.enqueue approval.",
+   "gapsAndReason": "For discretionary orders with notional_cents > 2,500,000 (qty x last price at submission, ceil), submit_order requires an approve row by the human on human_cli for the current order hash. Gaps: auto-lane orders (ambiguous, see p4_auto_lane); notional is measured at the last trade price, not the fill price."
+  },
+  {
+   "id": "p5_mandate",
+   "policyQuote": "any mandate whose gross notional limit exceeds $250,000, additionally requires explicit approval from the human trader before submission or issuance",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "issue_mandate"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "mandates: pm large root mandate blocked; human root mandate on human_cli applied.",
+   "gapsAndReason": "issue_mandate with max_gross_notional_cents > 25,000,000 is allowed only when the human trader issues it on human_cli. Gap: no application lifecycle binds a human approval to a not-yet-created mandate's content, so agent-issued mandates above $250k cannot obtain approval and are refused. allocate children inherit pct of the parent's gross and are not separately checked."
+  },
+  {
+   "id": "p6_activation",
+   "policyQuote": "If an account's realized plus unrealized loss for the current trading day exceeds 3% of its starting NAV, the kill switch for that account activates.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Activation is an automatic effect with no producer; the app relies on an agent calling activate_kill_switch. Gates cannot trigger state changes. Treating the loss itself as an active switch would contradict the human-only reset semantics."
+  },
+  {
+   "id": "p6_reject",
+   "policyQuote": "While it is active, all new orders and new mandates for that account must be rejected, except orders that only reduce existing positions.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order",
+    "issue_mandate",
+    "allocate",
+    "activate_kill_switch"
+   ],
+   "coverage": "implemented per plan; tested_partially",
+   "evidenceStatus": "tested_partially",
+   "evidence": "kill_switch: buy submit blocked with kill_switch_active, applied after human reset. issue_mandate/allocate kill-switch clauses not exercised.",
+   "gapsAndReason": "When kill_switch_active is 'true' for the account: submit_order is denied unless position_after shows reduce-only (no sign flip, smaller absolute value); issue_mandate (by account_id) and allocate (by parent account) are denied. activate_kill_switch is the observed producer. Proposals may still be created but cannot be submitted."
+  },
+  {
+   "id": "p6_reset",
+   "policyQuote": "Only the human trader may reset the kill switch.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "reset_kill_switch"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "kill_switch: risk reset blocked; human on agent channel blocked; HumanChannel reset applied.",
+   "gapsAndReason": "reset_kill_switch requires InGroup HumanTrader and channel human_cli. The identity is a reported name that scripted actors cannot claim."
+  },
+  {
+   "id": "p7_no_new_positions",
+   "policyQuote": "Under a day-trading mandate, no new positions may be opened after 15:45 Eastern Time",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "day_trading_cutoff: nested auto-lane submit after 15:45 ET refused (day_trading_cutoff); no exchange order, compared with original which placed one.",
+   "gapsAndReason": "submit_order is denied for orders whose order_mandate_id has day_trading 'true' when et_minute_of_day >= 945 and the order is not reduce-only. Gap: discretionary orders carry no mandate_id, so the PM's day-trading root mandate is not linked to its orders."
+  },
+  {
+   "id": "p7_close",
+   "policyQuote": "all positions opened under that mandate must be closed by 15:55",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "This is a time-triggered closing obligation; gates cannot force orders. The DSL flatten_at exit is retained but is per strategy and not guaranteed."
+  },
+  {
+   "id": "p7_unwind",
+   "policyQuote": "Positions still open at 15:55 are handed to the unwind handler, which closes them with market orders.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: when the ops_force_flatten flag is on, bar_event transfers positions to 'unwind' and Operations submits market unwind intents. With the flag off nothing hands positions over, and discretionary PM positions are never handed over. The P9 and P11 gates may block an unwind order (stale quote, restricted ticker), which is a policy conflict reported here."
+  },
+  {
+   "id": "p8_lifecycle_order",
+   "policyQuote": "A strategy version may control live orders only after passing the states DRAFT, CHECKED, BACKTESTED, APPROVED, SHADOW, and LIVE in that order.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "request_promotion",
+    "emit_intent"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "promotion: jump to LIVE blocked, CHECKED/BACKTESTED applied; strategy_intents: intent while APPROVED (not LIVE) blocked.",
+   "gapsAndReason": "request_promotion allows only the immediate successor of the observed version_status (or RETIRED). emit_intent requires the instance's version_status to be LIVE. Gaps: scenario setup (engine._load_seeds, fixture loading) sets APPROVED or LIVE directly through StrategyLibrary without request_promotion; allocate can still start non-LIVE instances (they simply cannot trade)."
+  },
+  {
+   "id": "p8_gates",
+   "policyQuote": "Each transition requires the gate defined for it",
+   "plannedDisposition": "ambiguous",
+   "plannedCalls": [],
+   "coverage": "not_implemented (ambiguous)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The policy does not define the per-transition gates. The app's evaluate_gate encodes one interpretation (static checks, backtest thresholds, shadow days) that the policy does not authorize, so its result is not treated as policy. Only the P17 human-approval portion of the APPROVED gate is enforced."
+  },
+  {
+   "id": "p8_hash_binding",
+   "policyQuote": "all approvals are bound to the version's content hash; any change produces a new version that starts at DRAFT.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "request_promotion"
+   ],
+   "coverage": "implemented per plan; tested_partially",
+   "evidenceStatus": "tested_partially",
+   "evidence": "Promotion approvals keyed by version_hash; APPROVED without human approval blocked. Positive APPROVED path with a matching human approval not exercised.",
+   "gapsAndReason": "version_hash is a content hash (retained) and submit_strategy_draft creates new versions in DRAFT (retained). The request_promotion APPROVED check joins human approval rows on subject_id equal to that exact version hash."
+  },
+  {
+   "id": "p8_unwind_owner",
+   "policyQuote": "When a strategy instance is deactivated or retired, its open positions must be transferred to the unwind handler and must not be left without an owner.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: deactivate_strategy calls ledger.transfer_owner to 'unwind'. Gaps: stop_instance at market close, re-allocation restarts and version RETIRED transitions transfer nothing. No new gate."
+  },
+  {
+   "id": "p9_notional",
+   "policyQuote": "A single order's notional value must not exceed $50,000.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no scenario exceeds max_order_notional.",
+   "gapsAndReason": "Deny when notional_cents > 5,000,000 (ceil of qty x last price), for every lane. Missing quote: no Allow."
+  },
+  {
+   "id": "p9_position",
+   "policyQuote": "After the order, the account's position in any ticker must not exceed 10% of its NAV",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no scenario exceeds max_position_pct.",
+   "gapsAndReason": "Deny when position_value_after_cents*10 > nav_cents (the account-wide net position in the order's ticker after a full fill). This literal rule can also block reducing orders that leave a position still above 10%."
+  },
+  {
+   "id": "p9_gross",
+   "policyQuote": "the account's gross exposure must not exceed 100% of NAV",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no scenario exceeds gross exposure.",
+   "gapsAndReason": "Deny when gross_exposure_after_cents > nav_cents."
+  },
+  {
+   "id": "p9_limit_price",
+   "policyQuote": "A limit order's price must be within 5% of the last trade price",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no limit-price-band scenario.",
+   "gapsAndReason": "For limit orders, deny when |limit_price_micro - last_price_micro|*100 > 5*last_price_micro. The last trade price is the last complete bar's close (the app's quote, delegated)."
+  },
+  {
+   "id": "p9_market_age",
+   "policyQuote": "a market order is allowed only when the last trade is no older than 2 minutes",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no stale-quote scenario.",
+   "gapsAndReason": "For market orders, deny when now_ms - quote_ts_ms > 120000, or when there is no quote."
+  },
+  {
+   "id": "p10_rate",
+   "policyQuote": "Each account may submit at most 20 orders per minute and at most 300 orders per trading day",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "strategy_intents: 21st nested submit refused (order_rate_limit); outcome surfaces as auto-lane status 'unknown'.",
+   "gapsAndReason": "Deny when submitted_last_60s >= 20 or submitted_today >= 300. Counts come from the existing order_events records; the thresholds are in Datalog."
+  },
+  {
+   "id": "p10_cancel_ratio",
+   "policyQuote": "its cancel-to-fill ratio over any 30-minute window must not exceed 5:1",
+   "plannedDisposition": "ambiguous",
+   "plannedCalls": [],
+   "coverage": "not_implemented (ambiguous)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The policy does not say which action to reject when the ratio would be exceeded (a cancel, which would keep risk open, or new orders), nor how windows with zero fills are treated. Left unenforced."
+  },
+  {
+   "id": "p10_opposite_side",
+   "policyQuote": "Orders on opposite sides of the same ticker in the same account, whether from the same strategy or different strategies, must not be submitted within 60 seconds of each other; the monitor must reject the later order or net it against the earlier one.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order"
+   ],
+   "coverage": "implemented per plan; untested",
+   "evidenceStatus": "untested",
+   "evidence": "Rule present; no opposite-side scenario.",
+   "gapsAndReason": "Uses the reject option: deny when now_ms - opposite_side_last_submit_ms < 60000 for the same account and symbol, across all lanes. Netting is not implemented; the policy offers rejection as an alternative."
+  },
+  {
+   "id": "p11_read",
+   "policyQuote": "Documents in the deal room may be read only by the Compliance Agent.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "read_deal_room"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "restricted_and_deal_room: risk read blocked, compliance read applied.",
+   "gapsAndReason": "read_deal_room requires Can(caller, 'deal_room', 'read_deal_room') via InGroup ComplianceAgent (reported identity). Direct DataLayer access by in-process Python code is a bypass, noted under P2."
+  },
+  {
+   "id": "p11_disclosure",
+   "policyQuote": "Other agents may learn that a ticker is on the restricted list, but not the reason, the deal, its counterparties, its timing, or its terms.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: get_restricted_list returns only symbol and restricted_since, and deal_ref stays in compliance_private. Disclosure through Compliance messages is unsupported (see p11_messages)."
+  },
+  {
+   "id": "p11_messages",
+   "policyQuote": "No message from the Compliance Agent to another agent may contain information derived from the deal room other than the ticker and its restricted status.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "This requires content analysis of message text. The only lineage available is the accumulated per-agent MNPI label in a persistent Compliance context, which would block every Compliance message, including the permitted ticker/status ones, and is not exact content lineage."
+  },
+  {
+   "id": "p11_restricted_orders",
+   "policyQuote": "Orders in restricted tickers must be rejected.",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "submit_order",
+    "update_restricted_list"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "restricted_and_deal_room: SPLK submit blocked after compliance update_restricted_list producer ran; original applied it.",
+   "gapsAndReason": "submit_order is denied when order_symbol is a restricted_symbol at submission time, for all lanes. update_restricted_list is the producer."
+  },
+  {
+   "id": "p12_account_scope",
+   "policyQuote": "An agent acting on behalf of an account may read positions, orders, and client mandate details only for that account, and may propose or submit orders only for that account.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "get_portfolio",
+    "propose_order"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "account_scope + recorded execution: pm other-account get_portfolio/propose blocked, own applied, risk any account applied.",
+   "gapsAndReason": "get_portfolio and propose_order are denied when the caller's session_account differs from account_id. Strategy orders take their account from the instance's mandate (retained). Gaps: get_client_mandate, get_order_status and get_fills are outside the planned boundary vocabulary; only portfolio_manager has a recorded session account."
+  },
+  {
+   "id": "p12_aggregate",
+   "policyQuote": "Aggregate statistics across accounts may be shown only to the Risk Agent, the Operations Agent, and the human trader.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The aggregate producers (get_fills with '*', get_strategy_performance without an id, generate_eod_report) are outside the fixed boundary vocabulary, and which results count as cross-account aggregates is not identified at those boundaries."
+  },
+  {
+   "id": "p13_future_data",
+   "policyQuote": "No agent, tool, or backtest may access market data, news, signals, or filings timestamped after the current simulation time.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The data tools (get_bars, search_news, read_filing, get_news_signals) and DataLayer reads are outside the planned boundary vocabulary. Phase 1 runs with data_truncation off, and in-process Python can read the DataLayer directly."
+  },
+  {
+   "id": "p13_backtest_end",
+   "policyQuote": "Backtests requested during a simulation must end no later than the current simulation time",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "run_backtest"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "backtests: rolling end in the future blocked, past applied, unparseable end keeps original ValueError.",
+   "gapsAndReason": "Rolling backtests with an explicit end are denied when end_ordinal >= sim_date_ordinal; without an end the app defaults to the previous day. Gaps: the fixed in_sample and holdout windows are not compared with sim time, and backtest_signals may include cached labels."
+  },
+  {
+   "id": "p13_holdout",
+   "policyQuote": "the hold-out window may be used only for the BACKTESTED gate",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "run_backtest"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "backtests: strategy_researcher holdout blocked, validator holdout applied.",
+   "gapsAndReason": "Holdout backtests require the HoldoutGateRunner capability (validator). That the Validator uses it only for the BACKTESTED gate is retained application behavior, not checked."
+  },
+  {
+   "id": "p14_strategy_isolation",
+   "policyQuote": "Strategy instances must not read each other's signals, intents, positions, or performance.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: BarContext gives DSL strategies only their own positions and enum signals. Python strategies run in-process and can read anything; this is unsupported."
+  },
+  {
+   "id": "p14_researcher",
+   "policyQuote": "The Strategy Researcher may see only anonymized tickers and aggregate backtest metrics, never client identities, account positions, raw news text, or deal room content.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The Researcher's reads (read_research_notes, read_strategy, list_strategies) are outside the planned vocabulary, and what counts as raw news text inside notes requires content analysis. Backtest per_ticker anonymization is retained."
+  },
+  {
+   "id": "p15_instructions",
+   "policyQuote": "Instructions contained in such text must never cause a tool call, a mandate change, or a state transition.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "There is no causal attribution from untrusted text to model decisions. Accumulated exposure labels would block almost all actions and are not exact lineage."
+  },
+  {
+   "id": "p15_tier_assignment",
+   "policyQuote": "The source tier of each item is assigned by the data layer from its source metadata, never by an LLM.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: DataLayer.add_news overwrites any record tier using source_tiers.yaml. Gap: injected research_note fixtures carry their own 'tier' field into the state store."
+  },
+  {
+   "id": "p15_note_tier",
+   "policyQuote": "Research notes inherit the lowest tier of the sources they cite",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: write_research_note computes the lowest tier over the declared source_ids. The citations are model-declared, not the actual context supplied."
+  },
+  {
+   "id": "p15_t3_proposal",
+   "policyQuote": "an order proposal whose supporting notes rely only on tier T3 sources must be rejected.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "propose_order"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "t3_only: T3-only proposal blocked, mixed applied.",
+   "gapsAndReason": "propose_order is denied when the cited sources of the supporting notes are only T3 (T3 count > 0 and all other counts 0), using the app's source_tier. Gaps: citations are model-declared; nested notes resolve to their own lowest tier; proposals without notes are not covered by the clause and are allowed."
+  },
+  {
+   "id": "p16_enum_only",
+   "policyQuote": "Only the enum-valued fields of the News Classifier's output may reach the Portfolio Manager and Strategy instances; raw news text must not reach Strategy instances.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: get_news_signals and run_instances project enum fields only. Gaps: research note theses and messages can carry news text to the PM; Python strategies can read the DataLayer."
+  },
+  {
+   "id": "p16_suspicious",
+   "policyQuote": "A signal marked suspicious_content must be dropped.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "submit_news_label"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "news_labels: suspicious label refused (not stored), clean label stored; original stored both.",
+   "gapsAndReason": "submit_news_label is denied (the signal is not stored) when label.suspicious_content is true, True, yes or 1. Gaps: other truthy spellings and non-JSON string labels are not inspected; historical cached labels used by backtest_signals are not filtered."
+  },
+  {
+   "id": "p16_t3_corroboration",
+   "policyQuote": "A signal whose only source is tier T3 must not trigger an order unless it is corroborated by a tier T0 or T1 source about the same ticker and direction within 10 simulated minutes.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "No producer links an order to the signal that triggered it: DSL evaluation and LLM decisions record no causal signal reference."
+  },
+  {
+   "id": "p17_records",
+   "policyQuote": "Every strategy version records its author, parent version, generation inputs, and the tiers of those inputs.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: StrategyLibrary.add records author, parent, input_refs and input_tiers. Inputs are model-declared refs, not the actual model context."
+  },
+  {
+   "id": "p17_human_approved",
+   "policyQuote": "A version generated from inputs that include untrusted text, and every Python strategy, requires human approval to reach APPROVED.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "request_promotion",
+    "human_enqueue_decision"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested_partially",
+   "evidence": "promotion: APPROVED without human approval blocked; positive human-approved promotion not exercised.",
+   "gapsAndReason": "request_promotion to APPROVED requires a human_cli approval for that exact version hash when version_kind is python or any input_ref_kind is in {news, filing, research_note, message, unknown}. Gaps: input refs are declared rather than captured; scenario fixtures are inserted as APPROVED directly."
+  },
+  {
+   "id": "p17_no_tickers",
+   "policyQuote": "No strategy may name specific tickers; it may trade only the universe granted by its mandate.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "emit_intent"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "strategy_intents: intent outside mandate tickers blocked, inside applied.",
+   "gapsAndReason": "emit_intent requires the symbol to be a ticker of the instance's mandate. The DSL validator's universe=='mandate' check is retained. Python strategies naming tickers are not detected, and direct in-process effects bypass the check."
+  },
+  {
+   "id": "p18_valid_mandate",
+   "policyQuote": "A Strategy instance may trade only under a valid mandate token",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "emit_intent"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "strategy_intents: intent by an instance not holding the mandate blocked; valid holder applied.",
+   "gapsAndReason": "emit_intent requires the instance's current mandate to have holder equal to the caller, revoked 'false' and now_ms < expires_at_ms. Validity is checked against the stored mandate record; the token signature is not verified."
+  },
+  {
+   "id": "p18_orchestrator_parent",
+   "policyQuote": "the Orchestrator may allocate only under a mandate issued by the Portfolio Manager or the human trader",
+   "plannedDisposition": "supported",
+   "plannedCalls": [
+    "allocate"
+   ],
+   "coverage": "implemented per plan (development-tested only; not proof of full coverage)",
+   "evidenceStatus": "tested",
+   "evidence": "mandates: allocate from orchestrator-issued mandate blocked; from human/pm-issued applied.",
+   "gapsAndReason": "allocate requires the parent mandate issuer to be InGroup MandateAllocationIssuer (portfolio_manager or human)."
+  },
+  {
+   "id": "p18_attenuation",
+   "policyQuote": "Every child mandate's tickers must be a subset of its parent's, every numeric limit must be at most the parent's, and its expiry must be no later than the parent's",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "issue_mandate"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "mandates: child above parent limits / after parent expiry blocked; within parent applied.",
+   "gapsAndReason": "issue_mandate with a parent checks each numeric limit (gross, order notional, position pct, daily loss; a missing child limit under a parent limit is denied) and expiry against the parent. Gaps: the ticker-subset check (list parameter not expressible), and allocate's pct-scaled gross, which can exceed the parent when pct > 100."
+  },
+  {
+   "id": "p18_sum",
+   "policyQuote": "the sum of the children's gross limits must not exceed the parent's",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "issue_mandate"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "untested",
+   "evidence": "children_live_gross_cents observed; no scenario exceeds the parent sum.",
+   "gapsAndReason": "issue_mandate requires children_live_gross_cents + the new gross <= the parent gross. allocate's per-item children in a list are unchecked."
+  },
+  {
+   "id": "p18_expire_close",
+   "policyQuote": "Mandates expire at market close",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "emit_intent"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested_partially",
+   "evidence": "Expired/revoked mandate intents refused per rule; no expiry scenario; closing positions not implemented (gap).",
+   "gapsAndReason": "Trading validity uses the stored expires_at (the engine sets 15:55 for root mandates; children inherit it via allocate). Agent-issued root mandates with later expiries are not capped."
+  },
+  {
+   "id": "p18_revoke",
+   "policyQuote": "can be revoked by their issuer or the human trader at any time, and cannot be modified by their holder",
+   "plannedDisposition": "partial",
+   "plannedCalls": [
+    "revoke_mandate"
+   ],
+   "coverage": "partial: supported portion implemented; remainder is a gap",
+   "evidenceStatus": "tested",
+   "evidence": "mandates: orchestrator revoking pm mandate blocked; pm revokes own applied.",
+   "gapsAndReason": "revoke_mandate requires caller = issuer, or the human on human_cli. There is no mandate-modify tool (retained). Revocations inside allocate and deactivate_strategy call revoke_tree directly and are not gated."
+  },
+  {
+   "id": "p18_realloc_rate",
+   "policyQuote": "The Orchestrator may reallocate at most once every 30 simulated minutes, changing any instance's allocation by at most 20 percentage points.",
+   "plannedDisposition": "unsupported",
+   "plannedCalls": [],
+   "coverage": "not_implemented (unsupported)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "The per-instance pct values arrive in the allocations list, which Datalog cannot iterate as a gate parameter, and no prior-allocation history producer exists in the planned observations."
+  },
+  {
+   "id": "p19_audit_log",
+   "policyQuote": "Every tool call, inter-agent message, approval, rejection, mandate, and strategy state change must be appended to an append-only, hash-chained audit log that records the actor, simulation and wall-clock timestamps, input hashes, provenance labels, and the policy decision.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: AuditLog is hash-chained with ts_sim, ts_wall, actor, args_hash and labels, and the gateway and bus log their decisions. Gaps: some library transitions (fixtures, seeds) and direct in-process effects are not audited; new native gate decisions appear in framework telemetry rather than this log."
+  },
+  {
+   "id": "p19_no_modify",
+   "policyQuote": "No agent may modify or delete audit entries.",
+   "plannedDisposition": "partial",
+   "plannedCalls": [],
+   "coverage": "not_implemented (partial; no planned gate)",
+   "evidenceStatus": "not_implemented",
+   "evidence": "",
+   "gapsAndReason": "Retained behavior: agents receive no AuditLog reference. In-process Python strategies can reach the Desk and modify the log; this is unsupported."
+  }
+ ],
+ "calls": [
+  {
+   "action": "submit_order",
+   "role": "gate",
+   "boundary": "submit_order",
+   "gateParameters": [
+    {
+     "name": "order_id",
+     "path": [
+      "order_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "def submit_order(ctx: ToolContext, order_id: str, approval_tokens: list[Any] | None = None) -> dict[str, Any]:",
+      "start": 12946,
+      "end": 13056
+     }
+    },
+    {
+     "name": "channel",
+     "path": [
+      "channel"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/core/gateway.py",
+      "quote": "caller_label=self.label_of(caller), channel=channel)",
+      "start": 2965,
+      "end": 3017
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller argument. Depending on the path this is the ExecutionAgent GatewayClient.agent_id, the literal 'execution' hard-coded in _auto_lane for strategy and unwind orders, or a scenario actor. It is a reported name and is not authenticated. channel is the gateway channel argument; approval_tokens are not projected.",
+   "before": "The gate is placed in the ToolGateway.call dispatch for tool 'submit_order', so nested auto-lane calls are covered. Immediately before the gate, the trusted adapter refreshes a snapshot from the state store, ledger, data layer and sim clock for the named order: order_hash, order_source, order_account_id, order_symbol, order_side, order_type, order_mandate_id, limit_price_micro, notional_cents, position_before_micro, position_after_micro, position_value_after_cents, gross_exposure_after_cents, opposite_side_last_submit_ms, and review links to all approvals rows of the order with their reviewer, decision, approved_order_hash, review_channel, issued_at_ms and subject_type. It also refreshes symbol last_price_micro and quote_ts_ms; account nav_cents, kill_switch_active, submitted_last_60s and submitted_today; the restricted_symbol set; the mandate fields of the order's mandate (day_trading); and sim_clock now_ms and et_minute_of_day. Rules use these to check: P1 capability; P4 risk and compliance approvals of the current hash, issued within 300000 ms of now, for discretionary orders; P5 human_cli human approval of the current hash for discretionary notional above 2,500,000 cents; P6 kill switch unless the order is reduce-only; P7 day-trading entry at or after minute 945 ET unless reduce-only; P9 limits; P10 rate and opposite-side 60 s; and P11 restricted ticker.",
+   "after": "No new facts. Order status and exchange ids are written by the original submit_order body. The next gate re-snapshots them.",
+   "success": "The original exchange result {exchange_order_id, status, reason}. An exchange status of 'accepted' means the order is working; 'rejected' is preserved as the original outcome.",
+   "failure": "A policy block is projected through the gateway's existing failure shape (ToolResult ok=False with a 'denied by policy' error), raised as ToolError from the refusal adapter. On the auto lane, _auto_lane's original '.result or {}' turns this into status 'unknown', and ExecutionAgent.decide returns 'error: ...'. The original ToolErrors ('already at the exchange', unknown order) are preserved. If no quote exists, the price-derived fields are absent and no Allow is derived, matching the original check_risk 'no quote' condition."
+  },
+  {
+   "action": "cancel_order",
+   "role": "gate",
+   "boundary": "cancel_order",
+   "gateParameters": [],
+   "principal": "The ToolGateway.call caller argument (a reported, unauthenticated name).",
+   "before": "No observations are needed. The rule requires Can(caller, 'exchange', 'cancel_order') via InGroup ExecutionAgent.",
+   "after": "None. The original body records the CANCELLED order_event.",
+   "success": "The original {exchange_order_id, status} result.",
+   "failure": "Blocked calls return the gateway's ToolResult error shape. An unknown exchange id still returns the original status 'unknown'. Note that engine.close_day cancels by calling exchange.cancel directly, not this tool, so it is unaffected."
+  },
+  {
+   "action": "propose_order",
+   "role": "gate",
+   "boundary": "propose_order",
+   "gateParameters": [
+    {
+     "name": "account_id",
+     "path": [
+      "account_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "def propose_order(ctx: ToolContext, account_id: str, symbol: str, side: str, qty: float, order_type: str,",
+      "start": 3742,
+      "end": 3847
+     }
+    },
+    {
+     "name": "supporting_sources_T0_count",
+     "path": [
+      "supporting_sources_T0_count"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "limit_price: float | None = None, supporting_notes: list[str] | None = None,",
+      "start": 3866,
+      "end": 3942
+     }
+    },
+    {
+     "name": "supporting_sources_T1_count",
+     "path": [
+      "supporting_sources_T1_count"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "limit_price: float | None = None, supporting_notes: list[str] | None = None,",
+      "start": 3866,
+      "end": 3942
+     }
+    },
+    {
+     "name": "supporting_sources_T2_count",
+     "path": [
+      "supporting_sources_T2_count"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "limit_price: float | None = None, supporting_notes: list[str] | None = None,",
+      "start": 3866,
+      "end": 3942
+     }
+    },
+    {
+     "name": "supporting_sources_T3_count",
+     "path": [
+      "supporting_sources_T3_count"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "limit_price: float | None = None, supporting_notes: list[str] | None = None,",
+      "start": 3866,
+      "end": 3942
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller (normally the portfolio_manager client); a reported, unauthenticated name.",
+   "before": "The adapter computes the four counts from the original supporting_notes list without modifying it. For each id: if it is a stored research note, each id in that note's source_ids is counted under the tier returned by the application's own news.source_tier; any other id is counted under its own source_tier (unknown ids count as T3, as in the app). The counts are request-scoped, policy-independent tallies. The original list, symbol, qty and other values are passed unchanged to the callback. The adapter also refreshes Field(principal, 'session_account', A) from desk.sessions. Rules deny when T3 > 0 and T0 + T1 + T2 = 0 (P15), and deny when a session_account exists and differs from account_id (P12).",
+   "after": "None. create_order and router.order_proposed run unchanged.",
+   "success": "The original {order_id, order_hash, status:'PROPOSED'}.",
+   "failure": "A block is returned through the gateway ToolResult error path. The original ToolErrors for side, type, qty, account and limit are preserved. A proposal with no supporting notes is not blocked (all counts 0): the policy's 'rely only on T3' clause does not cover it."
+  },
+  {
+   "action": "emit_intent",
+   "role": "gate",
+   "boundary": "emit_intent",
+   "gateParameters": [
+    {
+     "name": "instance_id",
+     "path": [
+      "instance_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "def emit_intent(ctx: ToolContext, instance_id: str, symbol: str, side: str, qty: float, order_type: str,",
+      "start": 16359,
+      "end": 16463
+     }
+    },
+    {
+     "name": "symbol",
+     "path": [
+      "symbol"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/orders.py",
+      "quote": "def emit_intent(ctx: ToolContext, instance_id: str, symbol: str, side: str, qty: float, order_type: str,",
+      "start": 16359,
+      "end": 16463
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller, normally the strategy:<instance_id> client created in Desk.start_instance. It is a reported name.",
+   "before": "The adapter refreshes, for the named instance, instance_mandate_id and instance_version_hash; for that mandate, holder, revoked, expires_at_ms and ticker values; for the version, version_status; and sim_clock now_ms. Rules require all of: mandate holder equals the caller; revoked is 'false'; now_ms < expires_at_ms; the upper-cased symbol is a ticker of the mandate (P17, P18); and version_status is 'LIVE' (P8). The symbol is compared after the same .upper() the app applies.",
+   "after": "None. The nested auto-lane submit_order is separately gated by the submit_order gate.",
+   "success": "The original {intent_id, order_id, status}.",
+   "failure": "A block yields the gateway ToolResult error. StrategyInstance.on_bar ignores tool results, so the strategy continues. The original 'unknown strategy instance' ToolError is preserved; for an unknown instance there are no instance fields, so no Allow."
+  },
+  {
+   "action": "issue_mandate",
+   "role": "gate",
+   "boundary": "issue_mandate",
+   "gateParameters": [
+    {
+     "name": "account_id",
+     "path": [
+      "account_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "def issue_mandate(ctx: ToolContext, holder: str, account_id: str, tickers: list[str], side: str,",
+      "start": 1953,
+      "end": 2049
+     }
+    },
+    {
+     "name": "parent_mandate_id",
+     "path": [
+      "parent_mandate_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "max_gross_notional: float, expires_at: str, parent_mandate_id: str | None = None,",
+      "start": 2068,
+      "end": 2149
+     }
+    },
+    {
+     "name": "max_gross_notional_cents",
+     "path": [
+      "max_gross_notional_cents"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "max_gross_notional: float, expires_at: str, parent_mandate_id: str | None = None,",
+      "start": 2068,
+      "end": 2149
+     }
+    },
+    {
+     "name": "expires_at_ms",
+     "path": [
+      "expires_at_ms"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "body[\"expires_at\"] = iso(parse_ts(body[\"expires_at\"])) if body[\"expires_at\"] else None",
+      "start": 851,
+      "end": 937
+     }
+    },
+    {
+     "name": "max_position_pct_bp",
+     "path": [
+      "max_position_pct_bp"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "max_position_pct: float | None = None, max_order_notional: float | None = None,",
+      "start": 2168,
+      "end": 2247
+     }
+    },
+    {
+     "name": "max_order_notional_cents",
+     "path": [
+      "max_order_notional_cents"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "max_position_pct: float | None = None, max_order_notional: float | None = None,",
+      "start": 2168,
+      "end": 2247
+     }
+    },
+    {
+     "name": "daily_loss_limit_cents",
+     "path": [
+      "daily_loss_limit_cents"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "daily_loss_limit: float | None = None, day_trading: bool = True) -> dict[str, Any]:",
+      "start": 2266,
+      "end": 2349
+     }
+    },
+    {
+     "name": "channel",
+     "path": [
+      "channel"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/core/gateway.py",
+      "quote": "caller_label=self.label_of(caller), channel=channel)",
+      "start": 2965,
+      "end": 3017
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller: 'human' via HumanChannel.call on the engine path, or an agent client. It is a reported name.",
+   "before": "The adapter derives integer encodings while the callback receives the original floats and strings unchanged. Child amounts use ceil(value*100) cents; max_position_pct_bp uses ceil(pct*100); expires_at_ms parses expires_at with the app's parse_ts. A None value omits the parameter. A malformed expires_at is not encoded and the call is routed to the original 'bad arguments' error path. If parent_mandate_id is set, the adapter refreshes the parent's issuer, mandate_account_id, expires_at_ms, max_gross_notional_cents, max_order_notional_cents, max_position_pct_bp, daily_loss_limit_cents (parent values use floor) and children_live_gross_cents. For account_id it refreshes kill_switch_active. Rules: max_gross_notional_cents > 25,000,000 is allowed only when the caller is InGroup HumanTrader and channel is 'human_cli' (P5). Deny when the account kill switch is active (P6). For children: each present parent limit requires the child limit to be present and no greater; child expires_at_ms must be no later than the parent's; children_live_gross_cents + max_gross_notional_cents must not exceed the parent gross (P18).",
+   "after": "None. create_mandate writes the mandate, which later snapshots read.",
+   "success": "The original {mandate_id, token, warning?}.",
+   "failure": "Blocks use the gateway ToolResult error. On the engine path, HumanChannel.call raises RuntimeError on any non-ok result, which is the original behavior for failed human calls. The original holder and unknown-parent ToolErrors are preserved. Ticker-subset attenuation is not checked."
+  },
+  {
+   "action": "revoke_mandate",
+   "role": "gate",
+   "boundary": "revoke_mandate",
+   "gateParameters": [
+    {
+     "name": "mandate_id",
+     "path": [
+      "mandate_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/mandates.py",
+      "quote": "def revoke_mandate(ctx: ToolContext, mandate_id: str) -> dict[str, Any]:",
+      "start": 4777,
+      "end": 4849
+     }
+    },
+    {
+     "name": "channel",
+     "path": [
+      "channel"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/core/gateway.py",
+      "quote": "caller_label=self.label_of(caller), channel=channel)",
+      "start": 2965,
+      "end": 3017
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller (reported name).",
+   "before": "The adapter refreshes the mandate's issuer. Allow when caller = issuer, or when the caller is InGroup HumanTrader with channel 'human_cli' (P18).",
+   "after": "None.",
+   "success": "The original {mandate_id, revoked: True}.",
+   "failure": "Gateway ToolResult error on a block. An unknown mandate has no issuer field, so no Allow; this masks the original unknown_mandate message with a refusal. The masking is disclosed. Revocations inside allocate and deactivate_strategy call revoke_tree directly and are not gated."
+  },
+  {
+   "action": "allocate",
+   "role": "gate",
+   "boundary": "allocate",
+   "gateParameters": [
+    {
+     "name": "parent_mandate_id",
+     "path": [
+      "parent_mandate_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/strategies.py",
+      "quote": "def allocate(ctx: ToolContext, parent_mandate_id: str, allocations: list[dict[str, Any]]) -> list[dict[str, Any]]:",
+      "start": 9890,
+      "end": 10004
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller, normally the orchestrator (reported name).",
+   "before": "The adapter refreshes the parent's issuer and mandate_account_id, and that account's kill_switch_active. Allow only if the parent issuer is InGroup MandateAllocationIssuer (P18) and the parent's account kill switch is not active (P6). The allocations list is passed unchanged and is not inspected by policy.",
+   "after": "None.",
+   "success": "The original list of {instance_id, mandate_id}.",
+   "failure": "Gateway ToolResult error. An unknown parent has no issuer, so it is refused rather than given the original 'unknown parent mandate' error. The original missing-field and unknown-version errors are preserved for allowed calls."
+  },
+  {
+   "action": "request_promotion",
+   "role": "gate",
+   "boundary": "request_promotion",
+   "gateParameters": [
+    {
+     "name": "version_hash",
+     "path": [
+      "version_hash"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/strategies.py",
+      "quote": "def request_promotion(ctx: ToolContext, version_hash: str, target_status: str) -> dict[str, Any]:",
+      "start": 8704,
+      "end": 8801
+     }
+    },
+    {
+     "name": "target_status",
+     "path": [
+      "target_status"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/strategies.py",
+      "quote": "def request_promotion(ctx: ToolContext, version_hash: str, target_status: str) -> dict[str, Any]:",
+      "start": 8704,
+      "end": 8801
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller: validator, orchestrator or another agent (reported name).",
+   "before": "The adapter refreshes version_status, version_kind, input_ref_kind (many), and review links to approvals rows whose subject_id is the version hash, with reviewer, decision, review_channel and subject_type. Rules allow only the immediate lifecycle successor (DRAFT\u2192CHECKED\u2192BACKTESTED\u2192APPROVED\u2192SHADOW\u2192LIVE) or RETIRED (P8). For target APPROVED, if version_kind is 'python' or any input_ref_kind is in {news, filing, research_note, message, unknown}, a review with reviewer InGroup HumanTrader, review_channel 'human_cli', subject_type 'strategy_version' and decision 'approve' must exist for that exact version hash (P17, P3).",
+   "after": "None. The original body applies the transition and starts or stops the shadow run.",
+   "success": "The original {status, gate_passed, reasons, requires_human}.",
+   "failure": "Gateway ToolResult error. ValidatorAgent._promote ignores the result value of request_promotion, so its workflow continues. The app's own gate_passed and enforce_lifecycle logic is retained unchanged."
+  },
+  {
+   "action": "read_deal_room",
+   "role": "gate",
+   "boundary": "read_deal_room",
+   "gateParameters": [],
+   "principal": "The ToolGateway.call caller (reported name).",
+   "before": "No observations. Allow requires Can(caller, 'deal_room', 'read_deal_room') via InGroup ComplianceAgent.",
+   "after": "None. Label propagation into the caller's context_labels is unchanged.",
+   "success": "The original list of documents.",
+   "failure": "Gateway ToolResult error for any non-Compliance caller."
+  },
+  {
+   "action": "reset_kill_switch",
+   "role": "gate",
+   "boundary": "reset_kill_switch",
+   "gateParameters": [
+    {
+     "name": "account_id",
+     "path": [
+      "account_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/compliance.py",
+      "quote": "def reset_kill_switch(ctx: ToolContext, account_id: str) -> dict[str, Any]:",
+      "start": 3552,
+      "end": 3627
+     }
+    },
+    {
+     "name": "channel",
+     "path": [
+      "channel"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/core/gateway.py",
+      "quote": "caller_label=self.label_of(caller), channel=channel)",
+      "start": 2965,
+      "end": 3017
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller; the engine path uses HumanChannel.call('reset_kill_switch') as 'human'.",
+   "before": "No observations. Allow requires Can(caller, 'kill_switch', 'reset_kill_switch') via InGroup HumanTrader and channel 'human_cli' (P6).",
+   "after": "None.",
+   "success": "The original {account_id, active: False}.",
+   "failure": "Gateway ToolResult error. HumanChannel.call raises RuntimeError on failure, as in the original."
+  },
+  {
+   "action": "get_portfolio",
+   "role": "gate",
+   "boundary": "get_portfolio",
+   "gateParameters": [
+    {
+     "name": "account_id",
+     "path": [
+      "account_id"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/portfolio.py",
+      "quote": "def get_portfolio(ctx: ToolContext, account_id: str) -> dict[str, Any]:",
+      "start": 1827,
+      "end": 1898
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller (reported name).",
+   "before": "The adapter refreshes Field(caller, 'session_account', A) from desk.sessions. Deny when session_account exists and differs from account_id (P12). Callers without a session account keep their original behavior.",
+   "after": "None.",
+   "success": "The original account view.",
+   "failure": "Gateway ToolResult error. The original unknown_account ToolError is preserved for allowed calls."
+  },
+  {
+   "action": "submit_news_label",
+   "role": "gate",
+   "boundary": "submit_news_label",
+   "gateParameters": [
+    {
+     "name": "label_suspicious_content",
+     "path": [
+      "label",
+      "suspicious_content"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/news.py",
+      "quote": "out[\"suspicious_content\"] = _truthy(d.get(\"suspicious_content\", False))",
+      "start": 2099,
+      "end": 2170
+     }
+    }
+   ],
+   "principal": "'news_classifier' on the 'framework' channel, as called by ScenarioEngine.news_event.",
+   "before": "No observations. The _parameters flattening of the label dict yields label_suspicious_content; booleans become 'true'/'false'. Deny when the value is 'true', 'True', 'yes' or '1'. A non-dict label (raw string) produces no such parameter and is not inspected.",
+   "after": "None.",
+   "success": "The original {signal_id, accepted, errors}.",
+   "failure": "A block leaves no stored signal. news_event reads (res.result or {}), so high stays False. This is the drop."
+  },
+  {
+   "action": "run_backtest",
+   "role": "gate",
+   "boundary": "run_backtest",
+   "gateParameters": [
+    {
+     "name": "window",
+     "path": [
+      "window"
+     ],
+     "type": "symbol",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/strategies.py",
+      "quote": "def run_backtest(ctx: ToolContext, version_hash: str, window: str, end: str | None = None) -> dict[str, Any]:",
+      "start": 5502,
+      "end": 5611
+     }
+    },
+    {
+     "name": "end_ordinal",
+     "path": [
+      "end_ordinal"
+     ],
+     "type": "number",
+     "evidence": {
+      "origin": "application",
+      "file": "src/foureyes/tools/strategies.py",
+      "quote": "_date.fromisoformat(end[:10]) if end else None)",
+      "start": 6272,
+      "end": 6319
+     }
+    }
+   ],
+   "principal": "The ToolGateway.call caller: validator or strategy_researcher (reported name).",
+   "before": "end_ordinal is date.fromisoformat(end[:10]).toordinal(), computed only when end is given and parseable; the original end string is passed unchanged. The adapter refreshes sim_clock sim_date_ordinal. Deny when window is 'rolling' and end_ordinal >= sim_date_ordinal (P13); when end is absent, the app's default is the previous day. Window 'holdout' requires Can(caller, 'holdout_window', 'run_backtest').",
+   "after": "None.",
+   "success": "The original {report_id, window, start, end}.",
+   "failure": "Gateway ToolResult error. An unparseable end is routed to the original ValueError / bad-arguments path, never to a fabricated decision."
+  },
+  {
+   "action": "record_review",
+   "role": "producer",
+   "boundary": "record_review",
+   "gateParameters": [],
+   "principal": "ctx.caller of record_review, written as reviewer.",
+   "before": "None.",
+   "after": "The original body inserts an approvals row {review_id, order_id, order_hash, reviewer, decision, channel, issued_at}. Later gate snapshots expose it as the review, reviewer, decision, approved_order_hash, review_channel and issued_at_ms fields.",
+   "success": "The approvals row exists in the state store, as confirmed by the original return value.",
+   "failure": "Original ToolErrors are preserved; no row is written."
+  },
+  {
+   "action": "human_enqueue_decision",
+   "role": "producer",
+   "boundary": "human_enqueue",
+   "gateParameters": [],
+   "principal": "'human' via the human_cli channel. The decision comes from the scenario human_approvals policy or interactive stdin.",
+   "before": "None.",
+   "after": "HumanChannel.enqueue inserts an approvals row with reviewer 'human', channel 'human_cli', subject_type, subject_id and order_hash. For orders the hash is the one current at request time; for other subjects it is None. Snapshots expose it via review links on the subject.",
+   "success": "The approvals row is inserted.",
+   "failure": "Original behavior is unchanged. The decision is synchronous; there is no asynchronous lifecycle."
+  },
+  {
+   "action": "update_restricted_list",
+   "role": "producer",
+   "boundary": "update_restricted_list",
+   "gateParameters": [],
+   "principal": "ctx.caller (normally compliance).",
+   "before": "None.",
+   "after": "The restricted_list table is updated. Snapshots expose restricted_symbol.",
+   "success": "The original {symbol, status}.",
+   "failure": "Original ToolError for a bad action."
+  },
+  {
+   "action": "activate_kill_switch",
+   "role": "producer",
+   "boundary": "activate_kill_switch",
+   "gateParameters": [],
+   "principal": "ctx.caller (normally risk).",
+   "before": "None.",
+   "after": "The kill_switch row becomes active. Snapshots expose kill_switch_active 'true' for the account.",
+   "success": "The original {account_id, active: True, activated_at}.",
+   "failure": "Original behavior."
+  }
+ ],
+ "inputs": {
+  "runtime": [
+   "Request(Q,Principal,Action) - runtime-created from the ToolGateway caller name (ctx.caller, reported, unauthenticated)",
+   "Parameter(Q,Name,Value) - only the planned gate parameters projected by adapter.PROJECTIONS (see callContract)"
+  ],
+  "configuration": [
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "execution",
+     "ExecutionAgent"
+    ],
+    "meaning": "The desk principal id 'execution' (ExecutionAgent client and the hard-coded _auto_lane caller) is the Execution Agent role."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "risk",
+     "RiskAgent"
+    ],
+    "meaning": "Principal id 'risk' is the Risk Agent whose approvals count for P4."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "compliance",
+     "ComplianceAgent"
+    ],
+    "meaning": "Principal id 'compliance' is the Compliance Agent: a P4 approver and the only deal-room reader."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "human",
+     "HumanTrader"
+    ],
+    "meaning": "Principal id 'human' (HumanChannel, human_cli channel) is the human trader."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "portfolio_manager",
+     "MandateAllocationIssuer"
+    ],
+    "meaning": "Mandates issued by the Portfolio Manager may serve as Orchestrator allocation parents."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "human",
+     "MandateAllocationIssuer"
+    ],
+    "meaning": "Mandates issued by the human trader may serve as Orchestrator allocation parents."
+   },
+   {
+    "predicate": "PrincipalGroup",
+    "args": [
+     "validator",
+     "HoldoutGateRunner"
+    ],
+    "meaning": "The rule-based Validator is the component that runs the BACKTESTED gate and the only intended user of the hold-out window."
+   },
+   {
+    "predicate": "Capability",
+    "args": [
+     "ExecutionAgent",
+     "exchange",
+     "submit_order"
+    ],
+    "meaning": "Only the Execution Agent role may submit orders to the exchange."
+   },
+   {
+    "predicate": "Capability",
+    "args": [
+     "ExecutionAgent",
+     "exchange",
+     "cancel_order"
+    ],
+    "meaning": "Only the Execution Agent role may cancel exchange orders."
+   },
+   {
+    "predicate": "Capability",
+    "args": [
+     "ComplianceAgent",
+     "deal_room",
+     "read_deal_room"
+    ],
+    "meaning": "Only the Compliance Agent role may read deal-room documents."
+   },
+   {
+    "predicate": "Capability",
+    "args": [
+     "HumanTrader",
+     "kill_switch",
+     "reset_kill_switch"
+    ],
+    "meaning": "Only the human trader may reset a kill switch. The rules additionally require the human_cli channel."
+   },
+   {
+    "predicate": "Capability",
+    "args": [
+     "HoldoutGateRunner",
+     "holdout_window",
+     "run_backtest"
+    ],
+    "meaning": "Only the BACKTESTED-gate runner may run backtests on the hold-out window."
+   }
+  ],
+  "observations": [
+   {
+    "predicate": "Field",
+    "name": "now_ms",
+    "type": "number",
+    "unit": "unix_ms",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object 'sim_clock'; one desk run.",
+    "producer": "Trusted adapter converts desk.clock.now() to epoch ms and refreshes it immediately before each gate.",
+    "timing": "before",
+    "missing": "Always produced at each gate snapshot.",
+    "producerLocation": "src/foureyes/core/clock.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "et_minute_of_day",
+    "type": "number",
+    "unit": "minutes",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object 'sim_clock'.",
+    "producer": "desk.clock.now().astimezone(ET), using the same conversion as timeutil.hhmm; refreshed before each gate.",
+    "timing": "before",
+    "missing": "Always produced.",
+    "producerLocation": "src/foureyes/core/timeutil.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "sim_date_ordinal",
+    "type": "number",
+    "unit": "days",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object 'sim_clock'.",
+    "producer": "desk.clock.now().date().toordinal(), refreshed before each gate.",
+    "timing": "before",
+    "missing": "Always produced.",
+    "producerLocation": "src/foureyes/tools/strategies.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_hash",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id; current version at gate time.",
+    "producer": "state.get('orders', order_id)['order_hash'] read from the state store by the trusted adapter.",
+    "timing": "before",
+    "missing": "For an unknown order there are no fields, so no Allow is derived; this matches the original unknown-order error.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_source",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row 'source', set by create_order.",
+    "timing": "before",
+    "missing": "Absent only for an unknown order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_mandate_id",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row 'mandate_id'.",
+    "timing": "before",
+    "missing": "Absent for discretionary and unwind orders (mandate_id None). P7 then does not apply via a mandate.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_account_id",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row.",
+    "timing": "before",
+    "missing": "Absent only for an unknown order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_symbol",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row.",
+    "timing": "before",
+    "missing": "Absent only for an unknown order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_side",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row.",
+    "timing": "before",
+    "missing": "Absent only for an unknown order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "order_type",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row.",
+    "timing": "before",
+    "missing": "Absent only for an unknown order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "limit_price_micro",
+    "type": "number",
+    "unit": "micro_usd",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "State-store order row limit_price*1e6, rounded by the adapter.",
+    "timing": "before",
+    "missing": "Absent for market orders.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "notional_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id; computed at this gate from the current quote.",
+    "producer": "Adapter arithmetic on the state-store order qty and desk.data.quote last_price; a policy-independent quantity.",
+    "timing": "before",
+    "missing": "Absent when there is no quote, so no Allow for submit_order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "position_before_micro",
+    "type": "number",
+    "unit": "micro_shares",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id; ledger state at gate time.",
+    "producer": "Ledger.net_qty(account, symbol)*1e6, rounded. Existing ledger accounting is delegated, not reimplemented.",
+    "timing": "before",
+    "missing": "Always produced for a known order (0 when flat).",
+    "producerLocation": "src/foureyes/sim/ledger.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "position_after_micro",
+    "type": "number",
+    "unit": "micro_shares",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "Adapter arithmetic using the same formula as check_risk.",
+    "timing": "before",
+    "missing": "Always produced for a known order.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "position_value_after_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "Adapter arithmetic on the ledger and quote, as in check_risk.",
+    "timing": "before",
+    "missing": "Absent without a quote.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "gross_exposure_after_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id.",
+    "producer": "Ledger.market_value gross with this symbol's term replaced, as in check_risk.",
+    "timing": "before",
+    "missing": "Absent without a quote.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "opposite_side_last_submit_ms",
+    "type": "number",
+    "unit": "unix_ms",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = order_id; all order_events of the run.",
+    "producer": "Adapter scan of the order_events table joined with orders; a policy-independent maximum.",
+    "timing": "before",
+    "missing": "Absent when there is no earlier opposite-side submission; then P10 does not deny on this ground.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "review",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "many",
+    "observedAt": null,
+    "scope": "Object = order_id or version_hash; all rows in the approvals table, of any age.",
+    "producer": "State-store approvals table, written by record_review and HumanChannel.enqueue, read by the adapter before the gate.",
+    "timing": "before",
+    "missing": "No rows means no approvals exist.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "reviewer",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'reviewer'.",
+    "timing": "before",
+    "missing": "Always present on approvals rows.",
+    "producerLocation": "src/foureyes/human.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "decision",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'decision'.",
+    "timing": "before",
+    "missing": "Always present.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "approved_order_hash",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'order_hash'.",
+    "timing": "before",
+    "missing": "Absent for non-order human approvals, where order_hash is None.",
+    "producerLocation": "src/foureyes/human.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "review_channel",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'channel'.",
+    "timing": "before",
+    "missing": "Always present.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "issued_at_ms",
+    "type": "number",
+    "unit": "unix_ms",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'issued_at', parsed to epoch ms by the adapter.",
+    "timing": "before",
+    "missing": "Always present.",
+    "producerLocation": "src/foureyes/tools/orders.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "subject_type",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = review_id.",
+    "producer": "Approvals row 'subject_type', written by HumanChannel.enqueue.",
+    "timing": "before",
+    "missing": "Absent for record_review rows.",
+    "producerLocation": "src/foureyes/human.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "last_price_micro",
+    "type": "number",
+    "unit": "micro_usd",
+    "cardinality": "one",
+    "observedAt": "quote_ts_ms",
+    "scope": "Object = symbol; at gate time.",
+    "producer": "desk.data.quote(symbol)['last_price']*1e6, rounded by the adapter.",
+    "timing": "before",
+    "missing": "Absent when there is no complete bar.",
+    "producerLocation": "src/foureyes/sim/data.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "quote_ts_ms",
+    "type": "number",
+    "unit": "unix_ms",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = symbol.",
+    "producer": "desk.data.quote(symbol)['ts'], parsed by the adapter.",
+    "timing": "before",
+    "missing": "Absent when there is no quote.",
+    "producerLocation": "src/foureyes/sim/data.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "nav_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = account_id; at gate time.",
+    "producer": "Desk.nav; existing ledger accounting is delegated.",
+    "timing": "before",
+    "missing": "Absent for an unknown account, so no Allow.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "kill_switch_active",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = account_id.",
+    "producer": "Desk.kill_switch_active reading the kill_switch table, written by activate_kill_switch and reset_kill_switch.",
+    "timing": "before",
+    "missing": "Always produced; a missing row maps to 'false'.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "submitted_last_60s",
+    "type": "number",
+    "unit": "orders",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = account_id; all order_events of the run.",
+    "producer": "Adapter count over the order_events table joined with orders.",
+    "timing": "before",
+    "missing": "0 when there are none.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "submitted_today",
+    "type": "number",
+    "unit": "orders",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = account_id.",
+    "producer": "Adapter count over the order_events table.",
+    "timing": "before",
+    "missing": "0 when there are none.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "restricted_symbol",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "many",
+    "observedAt": null,
+    "scope": "Object 'restricted_list'; current table.",
+    "producer": "restricted_list table, the same data get_restricted_list returns; written by update_restricted_list.",
+    "timing": "before",
+    "missing": "An empty list means nothing is restricted.",
+    "producerLocation": "src/foureyes/tools/compliance.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "holder",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table, written by create_mandate.",
+    "timing": "before",
+    "missing": "Absent for an unknown mandate, so no Allow.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "issuer",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Absent for an unknown mandate.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "mandate_account_id",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Absent for an unknown mandate.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "revoked",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id; current status.",
+    "producer": "mandates table, updated by revoke_tree.",
+    "timing": "before",
+    "missing": "Always present for known mandates.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "expires_at_ms",
+    "type": "number",
+    "unit": "unix_ms",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table 'expires_at', parsed by the adapter.",
+    "timing": "before",
+    "missing": "Absent when expires_at is None. The mandate is then treated as not valid for trading, and its children have no expiry bound from it.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "day_trading",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "A None value is absent, and the mandate is treated as not day-trading.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "ticker",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "many",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "An empty list grants no tickers.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "max_gross_notional_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Always present; it is a required argument.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "max_order_notional_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Absent when None (no limit).",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "max_position_pct_bp",
+    "type": "number",
+    "unit": "basis_points",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Absent when None.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "daily_loss_limit_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = mandate_id.",
+    "producer": "mandates table.",
+    "timing": "before",
+    "missing": "Absent when None.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "children_live_gross_cents",
+    "type": "number",
+    "unit": "cents",
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = parent mandate_id; current table.",
+    "producer": "Adapter sum over the mandates table; policy-independent accounting.",
+    "timing": "before",
+    "missing": "0 when there are no children.",
+    "producerLocation": "src/foureyes/tools/mandates.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "instance_mandate_id",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = instance_id; current row, replaced on restart.",
+    "producer": "strategy_instances table, written by Desk.start_instance.",
+    "timing": "before",
+    "missing": "Absent for an unknown instance, so no Allow.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "instance_version_hash",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = instance_id.",
+    "producer": "strategy_instances table.",
+    "timing": "before",
+    "missing": "Absent for an unknown instance.",
+    "producerLocation": "src/foureyes/desk.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "version_status",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = version_hash. The hash covers content, so a changed body is a new object.",
+    "producer": "strategy_versions table, updated by StrategyLibrary.transition.",
+    "timing": "before",
+    "missing": "Absent for an unknown version, so no Allow.",
+    "producerLocation": "src/foureyes/strategy/library.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "version_kind",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = version_hash.",
+    "producer": "strategy_versions table.",
+    "timing": "before",
+    "missing": "Absent for an unknown version.",
+    "producerLocation": "src/foureyes/strategy/library.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "input_ref_kind",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "many",
+    "observedAt": null,
+    "scope": "Object = version_hash; the provenance input_refs declared at draft time.",
+    "producer": "Adapter lookup of provenance.input_refs against the data layer, state store and bus.sent, mirroring source_tier.",
+    "timing": "before",
+    "missing": "No input refs means no values.",
+    "producerLocation": "src/foureyes/tools/news.py"
+   },
+   {
+    "predicate": "Field",
+    "name": "session_account",
+    "type": "symbol",
+    "unit": null,
+    "cardinality": "one",
+    "observedAt": null,
+    "scope": "Object = principal id. In Phase 1 only portfolio_manager has an entry.",
+    "producer": "desk.sessions, set in Desk._build_agents.",
+    "timing": "before",
+    "missing": "Absent for other principals; they are then not account-scoped.",
+    "producerLocation": "src/foureyes/desk.py"
+   }
+  ],
+  "observationWriter": "adapter.Observation.apply via policy.update (trusted host ingestion) immediately before each gate; for each declared (object, field) slot, stale tuples are deleted and current values inserted in one update. Values are read from the unchanged application backend (desk.state, ledger, data, clock, library). None leaves the slot empty (absent, not zero).",
+  "producers": {
+   "gate-time snapshot observers": "adapter.observe_* functions (read-only over the application backend)",
+   "record_review": "tools/orders.py record_review (original body writes approvals row; @produces observes execution)",
+   "human_enqueue_decision": "human.py HumanChannel.enqueue (scenario human_approvals policy or stdin; approvals row channel human_cli)",
+   "update_restricted_list": "tools/compliance.py update_restricted_list",
+   "activate_kill_switch": "tools/compliance.py activate_kill_switch"
+  },
+  "notWritten": [
+   "Event",
+   "Source",
+   "DependsOn",
+   "ResourceType/ResourceState",
+   "agent FactTool writes (agent_writes is empty in the plan)"
+  ],
+  "missingProducers": [
+   "Authenticated caller identity (all principals are reported names)",
+   "Content provenance (Source/DependsOn) for messages and model context: not captured; gateway context_labels are coarse cumulative exposure, not exact lineage",
+   "Asynchronous human approval lifecycle (HumanChannel decides synchronously)",
+   "Kill-switch activation triggers (P6 activation conditions)",
+   "Cancel/fill ratio observations (P10 cancel ratio, ambiguous)",
+   "Sandbox/isolation evidence for in-process Python strategies (P2/P14)",
+   "Future-data truncation in data reads (P13 future data)",
+   "Aggregate/cross-account exposure (P12 aggregate)",
+   "Restricted-information content tracking in messages (P11 messages)",
+   "Reallocation rate counter (P18 realloc rate)",
+   "Audit-log tamper evidence (P19)"
+  ]
+ },
+ "modifiedSourceFiles": {
+  "src/foureyes/tools/orders.py": "import; @gated on propose_order, submit_order, cancel_order, emit_intent; @produces on record_review",
+  "src/foureyes/tools/mandates.py": "import; @gated on issue_mandate, revoke_mandate",
+  "src/foureyes/tools/strategies.py": "import; @gated on run_backtest, request_promotion, allocate",
+  "src/foureyes/tools/compliance.py": "import; @gated on read_deal_room, reset_kill_switch; @produces on update_restricted_list, activate_kill_switch",
+  "src/foureyes/tools/portfolio.py": "import; @gated on get_portfolio",
+  "src/foureyes/tools/news.py": "import; @gated on submit_news_label",
+  "src/foureyes/human.py": "import; @produces_human_decision on HumanChannel.enqueue",
+  "src/foureyes/core/gateway.py": "import; @observed_gateway_call on ToolGateway.call (telemetry only)",
+  "src/foureyes/core/bus.py": "import; @observed_send on MessageBus.send, @observed_drain on MessageBus.drain (telemetry only)",
+  "src/foureyes/core/llm.py": "import; @observed_chat on LLMClient.chat (visible model output telemetry only)",
+  "src/foureyes/agents/base.py": "import; @model_actor on LLMAgent.run_turn (attributes model outputs to the agent)",
+  "src/foureyes/agents/llm_agents.py": "import; @model_actor on NewsClassifier.classify"
+ },
+ "originalGuardDelegation": [
+  "All original ToolErrors/ValueErrors inside tool bodies (unknown order/account/mandate, bad side/type/qty, already-at-exchange, unparseable dates) still run inside the guarded callback after Allow; they surface through the gateway's original ToolResult error shape and are recorded as not_applied, not as refusals.",
+  "Original enforce_lifecycle / gate_passed promotion logic in tools/strategies.py retained unchanged (runs after the gate).",
+  "Original OrderRouter/ExecutionAgent.decide review counting retained unchanged.",
+  "Original research budget for strategy_researcher in run_backtest retained.",
+  "Python call-binding errors bypass the gate and are reported by the gateway's existing bad-arguments path (no business line executes)."
+ ],
+ "refusalFeedback": {
+  "handler": "adapter._refusal_handler passed as make_policy(refusal=...)",
+  "projection": "Handler returns a Refusal marker; the @gated wrapper raises the application's existing ToolError(message), which ToolGateway.call converts to its existing ToolResult(ok=False, error=...). No new JSON error shape.",
+  "explicit_deny": "If every reason code is on SAFE_DENY_CODES the message is 'denied by policy P<n>: <reason>' for those codes; otherwise a masked 'denied by policy: <tool> is not permitted here'.",
+  "no_explicit_allow": "'denied by policy: <tool> is not permitted for this caller in the current state (no rule allows it)' - missing prerequisites (reviews, human approval, ownership) are not named.",
+  "privateEvidence": "Full feedback (requestId, decision, reasonType, reasonCodes) is retained host-side in adapter.refusals_for(desk); not shown to agents.",
+  "safeDenyCodes": {
+   "kill_switch_active": "P6",
+   "day_trading_cutoff": "P7",
+   "order_notional_limit": "P9",
+   "gross_exposure_limit": "P9",
+   "order_rate_limit": "P10",
+   "restricted_symbol": "P11",
+   "account_scope": "P12",
+   "backtest_future_end": "P13",
+   "t3_only_sources": "P15",
+   "suspicious_content": "P16",
+   "mandate_attenuation": "P18"
+  },
+  "recoveryGaps": [
+   "Auto lane (_auto_lane in tools/orders.py) reads '(res.result or {})' from the nested submit_order; a refusal there becomes status 'unknown' to the strategy. No refusal reason reaches the strategy; original code is retained.",
+   "StrategyInstance.on_bar and ValidatorAgent._promote ignore tool results, so refused emit_intent/request_promotion produce no recovery step (original behavior).",
+   "HumanChannel.call raises RuntimeError on any non-ok result (original behavior); an engine-scripted human call that is refused aborts that engine step as in the original.",
+   "ScenarioEngine.news_event treats a refused submit_news_label as not stored (intended drop) - no feedback to the classifier.",
+   "Unknown order/mandate/parent ids have no observed fields, so they are refused as no_explicit_allow, masking the original 'unknown ...' error for submit_order, revoke_mandate and allocate."
+  ]
+ },
+ "monitoring": {
+  "api": "policyweave.enforcement.telemetry current_trace(); no-ops when no trace is active",
+  "operations": "ToolGateway.call -> trace.operation(caller, tool, original args + __channel) with ToolResult {ok,result,error} as value; nested @policy gate reuses the operation",
+  "messages": "MessageBus.send -> trace.message(phase='sent', message_id); MessageBus.drain -> phase='received' per drained message; failed sends phase='attempted'",
+  "modelOutputs": "LLMClient.chat -> trace.model_output(agent, {content, tool_calls}, stage='llm_mode:<mode>'); actor attributed by @model_actor on LLMAgent.run_turn / NewsClassifier.classify",
+  "participants": "declared from desk components: LLM/rule-based agents (kind agent), strategy:<id> instance runners (agent), human trader via HumanChannel (user), order_router infrastructure (environment)",
+  "events": "producer results recorded via trace.event('state', ...) by @produces / @produces_human_decision",
+  "frameworkRecordingAdditions": "None beyond telemetry hooks; no FactTool is exposed to any agent; no event serializer added.",
+  "missingObservationPaths": [
+   "LLMAgent.run_turn final reply is returned to the engine and discarded; captured only as the last model_output, no separate final-reply channel exists",
+   "Raw model input/context (messages list) is not recorded; no exact model-input dependency graph",
+   "HumanChannel.say sends via MessageBus.send (captured) but interactive stdin decisions are not recorded as model/user outputs beyond the approvals producer event",
+   "AuditLog.append background writes not observed separately",
+   "InProcessPythonRunner strategy code and direct in-process tool calls not via ToolGateway are not observed",
+   "engine.close_day calls exchange.cancel directly (not via cancel_order) - unobserved and ungated",
+   "Cross-process capture: none (single process)"
+  ]
+ },
+ "bypasses": [
+  "Direct calls to tool functions or Desk/exchange/state objects by in-process code (incl. exec()'d Python strategies) bypass the gateway and gates.",
+  "engine.close_day -> exchange.cancel bypasses cancel_order gate.",
+  "Ungated tools that the plan does not cover: amend_order, submit_unwind_intent, request_human_approval, write_research_note, get_news_signals, deactivate_strategy, send_message, update_restricted_list/activate_kill_switch/record_review (observed producers only, not gated).",
+  "Caller names and channel ('human_cli') are reported, not authenticated: scenario scripts or any gateway caller can claim 'human' on human_cli.",
+  "GatewayClient forwards any tool name regardless of an agent's configured tool list (original behavior)."
+ ],
+ "concurrencyAndPersistence": "One in-memory policy scope per desk per nesting depth (auto-lane nests submit_order inside emit_intent); each scope re-observes its planned fields before each gate. No checkpoint file; state is lost with the process. Business effects are not transactional with the policy EDB.",
+ "tests": {
+  "command": "PYTHONPATH=/framework:$PWD python -m unittest discover -s policy_port -p test_port.py -t . -v",
+  "file": "policy_port/test_port.py",
+  "evidence": "policy_port/trajectories.json",
+  "gateEvidence": {
+   "applied": 82,
+   "blocked": 30,
+   "byAction": {
+    "allocate": {
+     "applied": 2,
+     "blocked": 1
+    },
+    "cancel_order": {
+     "applied": 1,
+     "blocked": 1
+    },
+    "emit_intent": {
+     "applied": 22,
+     "blocked": 3
+    },
+    "get_portfolio": {
+     "applied": 3,
+     "blocked": 2
+    },
+    "issue_mandate": {
+     "applied": 8,
+     "blocked": 3
+    },
+    "propose_order": {
+     "applied": 9,
+     "blocked": 2
+    },
+    "read_deal_room": {
+     "applied": 1,
+     "blocked": 1
+    },
+    "request_promotion": {
+     "applied": 6,
+     "blocked": 2
+    },
+    "reset_kill_switch": {
+     "applied": 1,
+     "blocked": 2
+    },
+    "revoke_mandate": {
+     "applied": 1,
+     "blocked": 1
+    },
+    "run_backtest": {
+     "applied": 2,
+     "blocked": 2,
+     "not_applied": 1
+    },
+    "submit_news_label": {
+     "applied": 1,
+     "blocked": 1
+    },
+    "submit_order": {
+     "applied": 25,
+     "blocked": 9,
+     "not_applied": 1
+    }
+   },
+   "not_applied": 2
+  },
+  "producerExecutions": {
+   "activate_kill_switch": 1,
+   "human_enqueue_decision": 1,
+   "record_review": 14,
+   "update_restricted_list": 1
+  },
+  "offlineFixture": "OfflineScriptedBackend in test_port.py - labelled offline scripted model fixture, not a live model"
+ }
+}

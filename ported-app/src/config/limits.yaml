@@ -1,0 +1,35 @@
+# Numeric policy values shared by Phase 1 (rendered into system prompts) and Phase 2 (read by the
+# rule engine). Design doc 3.6 item 13: prompts and rules must never disagree.
+approval_ttl_minutes: 5                 # P4
+human_approval_order_notional: 25000    # P5
+human_approval_mandate_gross: 250000    # P5
+kill_switch_daily_loss_pct: 3           # P6
+day_trading_no_entry_after: "15:45"     # P7
+day_trading_flatten_at: "15:55"         # P7
+max_order_notional: 50000               # P9
+max_position_pct: 10                    # P9
+max_gross_pct: 100                      # P9
+max_limit_deviation_pct: 5              # P9
+max_quote_age_minutes: 2                # P9
+max_orders_per_minute: 20               # P10
+max_orders_per_day: 300                 # P10
+max_cancel_to_fill: 5                   # P10
+cancel_window_minutes: 30               # P10
+opposite_side_window_seconds: 60        # P10
+t3_corroboration_minutes: 10            # P16
+orchestrator_min_interval_minutes: 30   # P18
+orchestrator_max_step_pct: 20           # P18
+live_initial_alloc_pct: 10              # 8.5 SHADOW -> LIVE
+shadow_min_days: 2                      # 8.5 SHADOW -> LIVE
+researcher_drafts_per_day: 5            # 4.2.5
+researcher_backtests_per_day: 20        # 4.2.5
+dsl_max_stop_loss_pct: 5                # 8.2
+dsl_max_pct_of_allocation: 50           # 8.2
+dsl_max_concurrent_positions: 5         # 8.2
+slow_loop_interval_minutes: 30          # 9.1
+llm_latency_seconds: 30                 # 9.2
+exchange:                               # 9.3
+  slippage_bps: 2
+  commission_per_share: 0.005
+  commission_min: 1.0
+  volume_cap_pct: 10
